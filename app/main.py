@@ -42,6 +42,8 @@ def main(page: ft.Page):
     page.window.width = 500
     page.window.height = 700
 
+    page.scroll = ft.ScrollMode.AUTO
+
     # Add input fields
     name_input = ft.TextField(
         label="Spare Part Name",
@@ -81,6 +83,14 @@ def main(page: ft.Page):
     parts_list = ft.Column(spacing=10)
 
     low_stock_list = ft.Column(spacing = 5)
+
+    #Search input
+    search_input = ft.TextField(
+        label = "Search Spare Part",
+        width = 400
+    )
+
+    search_message = ft.Text()
 
     # Display inventory
     def display_parts():
@@ -190,7 +200,14 @@ def main(page: ft.Page):
 
         return False
 
+    def search_part(part_name):
+        for part in parts:
+            if part["name"].lower() == part_name.lower():
+                return part
 
+        return None
+
+    #Delete part
     def delete_part_clicked(e):
 
 
@@ -211,6 +228,27 @@ def main(page: ft.Page):
         else:
             delete_message.value = "Spare part not found!"
             page.update()
+
+    def search_part_clicked(e):
+        name = search_input.value.strip()
+
+        if not name:
+            search_message.value = "Please enter a spare part part name!"
+            page.update()
+            return
+
+        result = search_part(name)
+
+        if result:
+            search_message.value = (
+                f"Found: {result['name']} | "
+                f"Quantity: {result['quantity']} | "
+                f"Minimum: {result['minimum']} | "
+            )
+        else:
+            search_message.value = "Spare part not found!"
+
+        page.update()
 
     # App interface
     page.add(
@@ -264,6 +302,23 @@ def main(page: ft.Page):
             on_click=delete_part_clicked
         ),
         delete_message,
+        ft.Divider(),
+
+
+        ft.Text(
+            "Search Spare Part",
+            size = 20,
+            weight=ft.FontWeight.BOLD
+        ),
+
+        search_input,
+
+        ft.Button(
+            "Search",
+            on_click=search_part_clicked
+        ),
+
+        search_message,
 
         ft.Divider(),
 
@@ -272,6 +327,7 @@ def main(page: ft.Page):
             size=20,
             weight=ft.FontWeight.BOLD
         ),
+
 
         ft.Row(
             controls=[
