@@ -1,0 +1,109 @@
+# Vehicle Service & Maintenance Management System
+
+A team project for an independent vehicle workshop. The current combined version uses **Flet** for the app interface, **Flask** for the REST API, and **MySQL** for persistent storage.
+
+## Included in this combined version
+
+- Customer registration, login, logout and password change
+- Customer and vehicle CRUD through the Flask API
+- Service appointment booking and management through the Flask API
+- Spare parts inventory CRUD connected to MySQL
+- Low-stock alert based on `quantity < minimum_stock`
+- Role-based API protection for customer and workshop accounts
+
+## Project structure
+
+```text
+vehicle-service-management-system/
+├── app/
+│   ├── main.py
+│   ├── accounts.py
+│   └── records.py
+├── backend/
+│   ├── server.py
+│   ├── auth.py
+│   ├── appointments.py
+│   ├── validation.py
+│   └── schema.sql
+├── .env.example
+├── .gitignore
+├── requirements.txt
+└── README.md
+```
+
+## Requirements
+
+- Python 3.10 or newer
+- MySQL Server / MySQL Workbench
+- A terminal such as PowerShell
+
+## Setup
+
+1. Open this project folder in VS Code.
+2. Create and activate a virtual environment:
+
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
+
+3. Install dependencies:
+
+   ```powershell
+   python -m pip install -r requirements.txt
+   ```
+
+4. In MySQL Workbench, open and execute `backend/schema.sql`.
+5. Copy `.env.example` to a new file named `.env` in the project root. Put your own MySQL password in `WORKSHOP_DB_PASSWORD`. **Do not upload `.env` to GitHub.**
+6. Create the first workshop superadmin account. In a new terminal:
+
+   ```powershell
+   cd backend
+   python -m flask --app server create-superadmin
+   ```
+
+   Enter a password when prompted. Use the username `superadmin` to sign in.
+
+## Run the application
+
+Keep two terminals open.
+
+**Terminal 1 — Flask backend** (from the project root):
+
+```powershell
+python backend/server.py
+```
+
+The API runs at `http://127.0.0.1:5000`.
+
+**Terminal 2 — Flet app** (from the project root):
+
+```powershell
+python app/main.py
+```
+
+The app uses `http://127.0.0.1:5000/api` by default. If the backend runs elsewhere, set `WORKSHOP_API_URL` in `.env`.
+
+## Database notes
+
+`backend/schema.sql` creates the `vehicle_workshop` database and its customer, vehicle, account, session, appointment and spare-parts tables. The spare-parts table stores part name, quantity, minimum stock and unit price.
+
+If you already created the `spare_parts` table manually, compare its columns with the definition in `backend/schema.sql` before running the SQL file. The expected columns are `part_id`, `part_name`, `quantity`, `minimum_stock` and `unit_price`.
+
+## Current implementation status
+
+This is an integration build, not a claim that every planned assignment module is finished.
+
+| Planned module / feature | Status in this build |
+|---|---|
+| Customer Management | API and app UI included |
+| Vehicle Management | API and app UI included |
+| Service Appointment Management | API and app UI included |
+| Spare Parts Inventory Management | API and app UI included; MySQL-backed |
+| Low Stock Alert | Included |
+| Maintenance Management | Not yet implemented |
+| Payment Management | Not yet implemented |
+| Automatic Service Cost Calculation | Not yet implemented |
+| Vehicle Service History | Not yet implemented |
+
+Please test the app with your own MySQL database before presenting or deploying it. The backend and UI can be extended with the remaining assignment modules.
