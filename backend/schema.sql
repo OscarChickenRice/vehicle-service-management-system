@@ -109,3 +109,58 @@ CREATE TABLE IF NOT EXISTS spare_parts (
     unit_price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     INDEX idx_spare_parts_stock (quantity, minimum_stock)
 ) ENGINE=InnoDB;
+
+-- Maintenance records and parts consumed per job
+CREATE TABLE IF NOT EXISTS MAINTENANCE_RECORD (
+    Maintenance_ID INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    Appointment_ID INT UNSIGNED UNIQUE,
+    Vehicle_ID INT UNSIGNED NOT NULL,
+    Mechanic_Name VARCHAR(100) NOT NULL,
+    Mileage INT UNSIGNED NOT NULL DEFAULT 0,
+    Service_Details VARCHAR(1000) NOT NULL,
+    Labor_Cost DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    Parts_Cost DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    Total_Cost DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    Status ENUM('Pending', 'In Progress', 'Completed') NOT NULL DEFAULT 'Pending',
+    Service_Date DATE NOT NULL,
+    Next_Service_Date DATE NULL,
+    INDEX idx_maintenance_vehicle (Vehicle_ID),
+    INDEX idx_maintenance_date_status (Service_Date, Status),
+    CONSTRAINT maintenance_appointment FOREIGN KEY (Appointment_ID)
+        REFERENCES WORKSHOP_APPOINTMENT (appointment_id) ON DELETE RESTRICT,
+    CONSTRAINT maintenance_vehicle FOREIGN KEY (Vehicle_ID)
+        REFERENCES VEHICLE (Vehicle_ID) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS MAINTENANCE_PART (
+    Maintenance_Part_ID INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    Maintenance_ID INT UNSIGNED NOT NULL,
+    Part_ID INT UNSIGNED NOT NULL,
+    Quantity_Used INT UNSIGNED NOT NULL,
+    Unit_Price DECIMAL(10,2) NOT NULL,
+    UNIQUE KEY maintenance_part_unique (Maintenance_ID, Part_ID),
+    CONSTRAINT maintenance_part_record FOREIGN KEY (Maintenance_ID)
+        REFERENCES MAINTENANCE_RECORD (Maintenance_ID) ON DELETE CASCADE,
+    CONSTRAINT maintenance_part_item FOREIGN KEY (Part_ID)
+        REFERENCES spare_parts (part_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS MAINTENANCE_RECORD (
+    maintenance_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    appointment_id INT UNSIGNED NOT NULL UNIQUE, vehicle_id INT UNSIGNED NOT NULL,
+    mechanic_name VARCHAR(100) NOT NULL, mileage INT UNSIGNED NOT NULL,
+    service_details VARCHAR(1000) NOT NULL, labor_cost DECIMAL(10,2) NOT NULL DEFAULT 0,
+    parts_cost DECIMAL(10,2) NOT NULL DEFAULT 0, total_cost DECIMAL(10,2) NOT NULL DEFAULT 0,
+    status ENUM('Pending','In Progress','Completed') NOT NULL DEFAULT 'Pending',
+    service_date DATE NOT NULL, next_service_date DATE NULL,
+    INDEX idx_maintenance_vehicle_date (vehicle_id, service_date),
+    CONSTRAINT maintenance_appointment FOREIGN KEY (appointment_id) REFERENCES WORKSHOP_APPOINTMENT(appointment_id) ON DELETE RESTRICT,
+    CONSTRAINT maintenance_vehicle FOREIGN KEY (vehicle_id) REFERENCES VEHICLE(Vehicle_ID) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS MAINTENANCE_PART (
+    maintenance_part_id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, maintenance_id INT UNSIGNED NOT NULL,
+    part_id INT UNSIGNED NOT NULL, quantity_used INT UNSIGNED NOT NULL, unit_price DECIMAL(10,2) NOT NULL,
+    INDEX idx_maintenance_part (maintenance_id),
+    CONSTRAINT maintenance_part_record FOREIGN KEY (maintenance_id) REFERENCES MAINTENANCE_RECORD(maintenance_id) ON DELETE CASCADE,
+    CONSTRAINT maintenance_part_stock FOREIGN KEY (part_id) REFERENCES spare_parts(part_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;

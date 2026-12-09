@@ -4,6 +4,7 @@ from datetime import datetime
 
 from accounts import account_controls
 from payment_ui import payment_controls
+from maintenance_ui import maintenance_controls
 from records import FORMS, call_api, record_controls
 
 # Inventory is loaded from MySQL through the Flask API after staff sign in.
@@ -335,12 +336,13 @@ def main(page: ft.Page):
                 nav_button(ft.Icons.PEOPLE_OUTLINE, "customers"),
                 nav_button(ft.Icons.DIRECTIONS_CAR_OUTLINED, "vehicles"),
                 nav_button(ft.Icons.ATTACH_MONEY, "payments"),
+                nav_button(ft.Icons.BUILD_OUTLINED, "maintenance"),
             ], alignment=ft.MainAxisAlignment.SPACE_AROUND),
             padding=6,
             border_radius=28,
             bgcolor="#202427",
             border=ft.Border.all(1, "#384045"),
-            width=320,
+            width=360,
             alignment=ft.Alignment.CENTER,
         )
 
@@ -359,6 +361,7 @@ def main(page: ft.Page):
                 glass_button("Payment Management", ft.Icons.ATTACH_MONEY, lambda _: show_view("payments")),
                 glass_button("Customer Management", ft.Icons.PEOPLE_OUTLINE, lambda _: show_view("customers")),
                 glass_button("Vehicle Management", ft.Icons.DIRECTIONS_CAR_OUTLINED, lambda _: show_view("vehicles")),
+                glass_button("Maintenance Management", ft.Icons.BUILD_OUTLINED, lambda _: show_view("maintenance")),
             ], spacing=12)),
             surface(ft.Column([ft.Text("Spare Parts Inventory", size=20, weight=ft.FontWeight.BOLD, color="#F3F4F6"), ft.Text("Choose an action to manage your stock.", color="#A9B0B4"), ft.Container(height=8), *menu_items], spacing=12)),
         ]
@@ -747,6 +750,13 @@ def main(page: ft.Page):
                 controls = customer_appointment_controls()
             elif view == "customer_booking":
                 controls = customer_booking_controls()
+            elif view in {"customer_service_history", "maintenance"}:
+                active_view = view
+                maintenance_controls(
+                    page, api, heading, surface, glass_button, render,
+                    customer_mode=True, on_back=lambda: show_view("home"),
+                )
+                return
             else:
                 controls = [
                     ft.Text("Customer Portal", size=28, weight=ft.FontWeight.BOLD),
@@ -754,6 +764,7 @@ def main(page: ft.Page):
                         glass_button("My Account", ft.Icons.PERSON, lambda _: show_view("customer_profile")),
                         glass_button("My Vehicles", ft.Icons.DIRECTIONS_CAR, lambda _: show_view("customer_vehicles")),
                         glass_button("My Appointments", ft.Icons.CALENDAR_MONTH, lambda _: show_view("customer_appointments")),
+                        glass_button("My Service History", ft.Icons.BUILD_OUTLINED, lambda _: show_view("customer_service_history")),
                     ], spacing=12)),
                 ]
             render(controls)
@@ -761,6 +772,10 @@ def main(page: ft.Page):
         if view == "payments":
             active_view = view
             payment_controls(page, api, heading, surface, glass_button, render)
+            return
+        if view == "maintenance":
+            active_view = view
+            maintenance_controls(page, api, heading, surface, glass_button, render)
             return
         if view == "accounts":
             active_view = view

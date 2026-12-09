@@ -1,0 +1,401 @@
+from datetime import date
+from urllib.parse import quote_plus
+
+import flet as ft
+
+
+STATUSES = ["Pending", "In Progress", "Completed"]
+
+
+def _status_color(status):
+    return {
+        "Pending": "#CD8878",
+        "In Progress": "#F5D98B",
+        "Completed": "#9DB9A8",
+    }.get(status, "#E3E6E8")
+
+
+def maintenance_controls(page, api, heading, surface, button, render, *, customer_mode=False, readonly=False, on_back=None):
+    customer_mode = customer_mode or readonly
+    def notify(text):
+        if hasattr(page, "show_dialog"):
+            page.show_dialog(ft.SnackBar(content=ft.Text(text)))
+
+    def parts_summary_rows(parts):
+        if not parts:
+            return [ft.Text("No spare parts recorded.", color="#899296", size=12)]
+        return [
+            ft.Text(
+                f"• {part['Part_Name']} × {part['Quantity_Used']} @ RM {float(part['Unit_Price']):,.2f}"
+                f" = RM {float(part['Line_Total']):,.2f}",
+                color="#A9B0B4",
+                size=12,
+            )
+            for part in parts
+        ]
+
+    def maintenance_card(record):
+        labor = float(record["Labor_Cost"])
+        parts_cost = float(record["Parts_Cost"])
+        total = float(record["Total_Cost"])
+        next_service = (
+            f" · Next service {record['Next_Service_Date']}"
+            if record.get("Next_Service_Date")
+            else ""
+        )
+        appointment_line = (
+            f"Appointment #{record['Appointment_ID']} · {record['Appointment_Service']} ({record['Appointment_Date']})"
+            if record.get("Appointment_ID")
+            else "Walk-in / Unlinked Maintenance"
+        )
+        lines = [
+            ft.Row([
+                ft.Text(
+                    f"Job #{record['Maintenance_ID']} · {record['License_Plate']}",
+                    size=18,
+                    weight=ft.FontWeight.BOLD,
+                    expand=True,
+                ),
+                ft.Text(record["Status"], color=_status_color(record["Status"])),
+            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+            ft.Text(
+                f"{record['Make']} {record['Model']} ({record['Vehicle_Year']}) · {record['Customer_Name']}",
+                color="#DDE4E8",
+            ),
+            ft.Text(appointment_line, color="#899296", size=12),
+            ft.Text(
+                f"Mechanic: {record['Mechanic_Name']} · {int(record['Mileage']):,} km · {record['Service_Date']}{next_service}",
+                color="#A9B0B4",
+            ),
+            ft.Text(record["Service_Details"], color="#E3E6E8"),
+            *parts_summary_rows(record.get("parts") or []),
+            ft.Text(
+                f"Labor: RM {labor:,.2f} · Parts: RM {parts_cost:,.2f} · Total: RM {total:,.2f}",
+                color="#9DB9A8",
+                weight=ft.FontWeight.BOLD,
+            ),
+        ]
+        if not customer_mode:
+            lines.append(ft.Row([
+                ft.TextButton("Parts & Cost", icon=ft.Icons.BUILD_CIRCLE_OUTLINED,
+                              on_click=lambda _, item=record: show_parts(item)),
+                ft.TextButton("Edit", icon=ft.Icons.EDIT,
+                              on_click=lambda _, item=record: show_form(item)),
+                ft.TextButton("Delete", icon=ft.Icons.DELETE,
+                              on_click=lambda _, item=record: confirm_delete(item)),
+            ]))
+        return surface(ft.Column(lines, spacing=7))
+
+    def show_list(query="", notice=""):
+        title = "My Service History" if customer_mode else "Maintenance Management"
+        hint = "Plate, mechanic, details, or status" if customer_mode else "ID, plate, customer, mechanic, details, or status"
+        search = ft.TextField(
+            label="Search maintenance" if not customer_mode else "Search service history",
+            hint_text=hint,
+            value=query,
+            prefix_icon=ft.Icons.SEARCH,
+            expand=True,
+        )
+        message = ft.Text(notice, color="#D79383")
+        results = ft.Column(spacing=12)
+
+        def load_results(_=None):
+            try:
+                term = (search.value or "").strip()
+                path = "maintenance" + (f"?q={quote_plus(term)}" if term else "")
+                rows = api(path)
+            except RuntimeError as error:
+                message.value = str(error)
+                results.controls = []
+                page.update()
+                return
+            results.controls = [maintenance_card(item) for item in rows]
+            if not rows:
+                empty = "No maintenance history found for your vehicles." if customer_mode else "No matching maintenance records found."
+                results.controls = [surface(ft.Text(empty, color="#A9B0B4"))]
+            page.update()
+
+        search.on_submit = load_results
+        load_results()
+
+        controls = [heading(title)]
+        if not customer_mode:
+            controls.append(button("New Maintenance Job", ft.Icons.ADD, lambda _: show_form()))
+        controls.extend([
+            ft.Row([search, ft.IconButton(icon=ft.Icons.SEARCH, tooltip="Search", on_click=load_results)]),
+            message,
+            results,
+        ])
+        if customer_mode and on_back is not None:
+            controls.append(ft.TextButton("Back to Portal", on_click=lambda _: on_back()))
+        render(controls)
+
+    def show_form(record=None):
+        try:
+            vehicles = api("vehicles")
+            customers = api("customers")
+            appointments = api("appointments")
+        except RuntimeError as error:
+            show_list(notice=str(error))
+            return
+
+        if not vehicles:
+            render([
+                heading("New Maintenance Job"),
+                surface(ft.Column([
+                    ft.Text("No vehicles are registered yet.", size=17, weight=ft.FontWeight.BOLD, color="#F3F4F6"),
+                    ft.Text(
+                        "Register a customer and at least one vehicle in Vehicle Management before creating a maintenance job.",
+                        color="#A9B0B4",
+                    ),
+                    ft.TextButton("Back to Maintenance", on_click=lambda _: show_list()),
+                ], spacing=12)),
+            ])
+            return
+
+        customer_names = {item["Customer_ID"]: item["Cus_Name"] for item in customers}
+        vehicle_options = [
+            ft.DropdownOption(
+                key=str(item["Vehicle_ID"]),
+                text=f"{item['License_Plate']} · {item['Make']} {item['Model']} ({customer_names.get(item['Customer_ID'], 'Customer')})",
+            )
+            for item in vehicles
+        ]
+        vehicle_by_plate = {item["License_Plate"].casefold(): str(item["Vehicle_ID"]) for item in vehicles}
+
+        appointment_options = [ft.DropdownOption(key="", text="None (Walk-in job)")] + [
+            ft.DropdownOption(
+                key=str(item["appointment_id"]),
+                text=f"#{item['appointment_id']} · {item['date']} · {item['plate']} · {item['service_type']}",
+            )
+            for item in appointments
+        ]
+        appointment_map = {str(item["appointment_id"]): item for item in appointments}
+
+        appointment = ft.Dropdown(
+            label="Appointment (optional)",
+            options=appointment_options,
+            value=str(record["Appointment_ID"]) if record and record.get("Appointment_ID") else "",
+        )
+        vehicle = ft.Dropdown(
+            label="Vehicle",
+            options=vehicle_options,
+            value=str(record["Vehicle_ID"]) if record else vehicle_options[0].key,
+        )
+
+        def on_appointment_selected(_=None):
+            chosen = appointment_map.get(appointment.value or "")
+            if chosen:
+                matched_vehicle = vehicle_by_plate.get(str(chosen.get("plate", "")).casefold())
+                if matched_vehicle:
+                    vehicle.value = matched_vehicle
+                    page.update()
+
+        appointment.on_select = on_appointment_selected
+
+        mechanic = ft.TextField(label="Mechanic Name", value=record["Mechanic_Name"] if record else "")
+        mileage = ft.TextField(label="Mileage (km)", value=str(record["Mileage"]) if record else "0")
+        details = ft.TextField(
+            label="Service & Diagnosis Details",
+            value=record["Service_Details"] if record else "",
+            multiline=True,
+            min_lines=2,
+            max_lines=4,
+        )
+        labor_cost = ft.TextField(
+            label="Labor Cost (RM)",
+            value=f"{float(record['Labor_Cost']):.2f}" if record else "0.00",
+        )
+        status = ft.Dropdown(
+            label="Status",
+            value=record["Status"] if record else "Pending",
+            options=[ft.DropdownOption(key=item, text=item) for item in STATUSES],
+        )
+        service_date = ft.TextField(
+            label="Service Date (YYYY-MM-DD)",
+            value=record["Service_Date"] if record else date.today().isoformat(),
+        )
+        next_service_date = ft.TextField(
+            label="Next Service Date (YYYY-MM-DD, optional)",
+            value=record["Next_Service_Date"] if record and record.get("Next_Service_Date") else "",
+        )
+        notice = ft.Text(color="#D79383")
+
+        def save(_):
+            if not vehicle.value:
+                notice.value = "Select a vehicle."
+                page.update()
+                return
+            payload = {
+                "appointment_id": int(appointment.value) if appointment.value else None,
+                "vehicle_id": int(vehicle.value),
+                "mechanic_name": (mechanic.value or "").strip(),
+                "mileage": (mileage.value or "").strip(),
+                "service_details": (details.value or "").strip(),
+                "labor_cost": (labor_cost.value or "").strip() or "0",
+                "status": status.value,
+                "service_date": (service_date.value or "").strip(),
+                "next_service_date": (next_service_date.value or "").strip() or None,
+            }
+            try:
+                api(
+                    f"maintenance/{record['Maintenance_ID']}" if record else "maintenance",
+                    "PUT" if record else "POST",
+                    payload,
+                )
+            except RuntimeError as error:
+                notice.value = str(error)
+                page.update()
+                return
+            notify("Maintenance record saved.")
+            show_list()
+
+        title = f"Edit Maintenance #{record['Maintenance_ID']}" if record else "New Maintenance Job"
+        actions = [
+            button("Save Maintenance", ft.Icons.SAVE, save),
+            *(
+                [ft.TextButton("Manage Parts Used", icon=ft.Icons.BUILD_CIRCLE_OUTLINED,
+                               on_click=lambda _: show_parts(record))]
+                if record else []
+            ),
+            ft.TextButton("Back to Maintenance", on_click=lambda _: show_list()),
+        ]
+        render([
+            heading(title),
+            surface(ft.Column([
+                appointment, vehicle, mechanic, mileage, details,
+                labor_cost, status, service_date, next_service_date,
+                notice, *actions,
+            ], spacing=12)),
+        ])
+
+    def show_parts(record):
+        try:
+            current = api(f"maintenance/{record['Maintenance_ID']}")
+            stock = api("spare-parts")
+        except RuntimeError as error:
+            show_list(notice=str(error))
+            return
+
+        available = [item for item in stock if int(item["quantity"]) > 0]
+        part_selector = ft.Dropdown(
+            label="Spare Part",
+            options=[
+                ft.DropdownOption(
+                    key=str(item["part_id"]),
+                    text=f"{item['part_name']} (Stock: {item['quantity']}, RM {float(item['unit_price']):,.2f})",
+                )
+                for item in available
+            ],
+            value=str(available[0]["part_id"]) if available else None,
+        )
+        quantity_input = ft.TextField(label="Quantity Used", value="1")
+        notice = ft.Text(color="#D79383")
+
+        def add_part(_):
+            if not part_selector.value:
+                notice.value = "No in-stock spare part is available."
+                page.update()
+                return
+            try:
+                updated = api(f"maintenance/{current['Maintenance_ID']}/parts", "POST", {
+                    "part_id": int(part_selector.value),
+                    "quantity_used": (quantity_input.value or "").strip(),
+                })
+            except RuntimeError as error:
+                notice.value = str(error)
+                page.update()
+                return
+            notify("Spare part added and stock deducted.")
+            show_parts(updated)
+
+        def remove_part(part_entry):
+            try:
+                updated = api(
+                    f"maintenance/{current['Maintenance_ID']}/parts/{part_entry['Maintenance_Part_ID']}",
+                    "DELETE",
+                )
+            except RuntimeError as error:
+                notice.value = str(error)
+                page.update()
+                return
+            notify("Spare part removed and stock restored.")
+            show_parts(updated)
+
+        used_rows = [
+            ft.Row([
+                ft.Column([
+                    ft.Text(part["Part_Name"], weight=ft.FontWeight.BOLD, color="#E3E6E8"),
+                    ft.Text(
+                        f"Qty {part['Quantity_Used']} × RM {float(part['Unit_Price']):,.2f} = RM {float(part['Line_Total']):,.2f}",
+                        color="#A9B0B4",
+                        size=12,
+                    ),
+                ], expand=True, spacing=2),
+                ft.IconButton(
+                    icon=ft.Icons.DELETE_OUTLINE,
+                    tooltip="Remove part",
+                    icon_color="#D79383",
+                    on_click=lambda _, entry=part: remove_part(entry),
+                ),
+            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+            for part in (current.get("parts") or [])
+        ]
+        if not used_rows:
+            used_rows = [ft.Text("No spare parts used on this job yet.", color="#A9B0B4")]
+
+        render([
+            heading(f"Parts & Cost · Job #{current['Maintenance_ID']}"),
+            surface(ft.Column([
+                ft.Text(
+                    f"{current['License_Plate']} · {current['Make']} {current['Model']} ({current['Customer_Name']})",
+                    weight=ft.FontWeight.BOLD,
+                    color="#E3E6E8",
+                ),
+                ft.Text(
+                    f"Labor: RM {float(current['Labor_Cost']):,.2f} · "
+                    f"Parts: RM {float(current['Parts_Cost']):,.2f} · "
+                    f"Total: RM {float(current['Total_Cost']):,.2f}",
+                    color="#9DB9A8",
+                    weight=ft.FontWeight.BOLD,
+                ),
+            ], spacing=6)),
+            surface(ft.Column([
+                ft.Text("Add Spare Part Used", size=17, weight=ft.FontWeight.BOLD, color="#F3F4F6"),
+                part_selector,
+                quantity_input,
+                notice,
+                button("Add Part", ft.Icons.ADD, add_part),
+            ], spacing=10)),
+            surface(ft.Column([
+                ft.Text("Parts Used", size=17, weight=ft.FontWeight.BOLD, color="#F3F4F6"),
+                *used_rows,
+            ], spacing=10)),
+            ft.TextButton("Back to Maintenance", on_click=lambda _: show_list()),
+        ])
+
+    def confirm_delete(record):
+        def delete(_):
+            page.pop_dialog()
+            try:
+                api(f"maintenance/{record['Maintenance_ID']}", "DELETE")
+            except RuntimeError as error:
+                show_list(notice=str(error))
+                return
+            notify("Maintenance record deleted.")
+            show_list()
+
+        page.show_dialog(ft.AlertDialog(
+            title=ft.Text("Delete maintenance record?"),
+            content=ft.Text(
+                f"Permanently delete Job #{record['Maintenance_ID']} ({record['License_Plate']}) "
+                "and restore any deducted spare parts?"
+            ),
+            actions=[
+                ft.TextButton("Keep", on_click=lambda _: page.pop_dialog()),
+                ft.TextButton("Delete", on_click=delete),
+            ],
+        ))
+
+    show_list()
+    return []

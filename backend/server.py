@@ -12,6 +12,7 @@ import mysql.connector
 from appointments import register_appointments
 from auth import register_auth
 from payments import register_payments
+from maintenance import register_maintenance
 from validation import customer_values, vehicle_values, spare_part_values
 
 app = Flask(__name__)
@@ -45,12 +46,14 @@ def connect():
         password=os.getenv("WORKSHOP_DB_PASSWORD", ""),
         database=os.getenv("WORKSHOP_DB_NAME", "vehicle_workshop"),
         connection_timeout=5,
+        use_pure=True,
     )
 
 
 register_auth(app, connect)
 register_appointments(app, connect)
 register_payments(app, connect)
+register_maintenance(app, connect)
 
 
 @app.errorhandler(mysql.connector.Error)
