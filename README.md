@@ -104,7 +104,7 @@ This is an integration build, not a claim that every planned assignment module i
 | Service Appointment Management | API and app UI included |
 | Spare Parts Inventory Management | API and app UI included; MySQL-backed |
 | Low Stock Alert | Included |
-| Maintenance Management | Not yet implemented |
+| Maintenance Management | Implemented across MySQL, API and UI|
 | Payment Management | API and dark-theme app UI included; test with your MySQL database before presenting |
 | Automatic Service Cost Calculation | Not yet implemented |
 | Vehicle Service History | Not yet implemented |
