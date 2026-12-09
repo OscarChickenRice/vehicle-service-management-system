@@ -64,6 +64,41 @@ CREATE TABLE IF NOT EXISTS WORKSHOP_APPOINTMENT (
     FOREIGN KEY (customer_id) REFERENCES CUSTOMER (Customer_ID) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+-- Add the composite key on existing installations too. The payment foreign key
+-- uses it to ensure an appointment belongs to the same customer as the payment.
+SET @appointment_customer_key_exists = (
+    SELECT COUNT(*) FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'WORKSHOP_APPOINTMENT'
+      AND index_name = 'appointment_customer'
+);
+SET @appointment_customer_key_sql = IF(
+    @appointment_customer_key_exists = 0,
+    'ALTER TABLE WORKSHOP_APPOINTMENT ADD UNIQUE KEY appointment_customer (appointment_id, customer_id)',
+    'SELECT 1'
+);
+PREPARE add_appointment_customer_key FROM @appointment_customer_key_sql;
+EXECUTE add_appointment_customer_key;
+DEALLOCATE PREPARE add_appointment_customer_key;
+
+-- Payments can only reference an appointment owned by the selected customer.
+CREATE TABLE IF NOT EXISTS PAYMENT (
+    Payment_ID INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    Customer_ID INT UNSIGNED NOT NULL,
+    Appointment_ID INT UNSIGNED NOT NULL,
+    Amount DECIMAL(10,2) NOT NULL,
+    Payment_Method ENUM('Cash', 'Card', 'Online Banking') NOT NULL,
+    Payment_Status ENUM('Pending', 'Paid', 'Refunded') NOT NULL DEFAULT 'Pending',
+    Payment_Date DATE NOT NULL,
+    INDEX idx_payment_customer (Customer_ID),
+    INDEX idx_payment_appointment_customer (Appointment_ID, Customer_ID),
+    INDEX idx_payment_date_status (Payment_Date, Payment_Status),
+    CONSTRAINT payment_customer FOREIGN KEY (Customer_ID)
+        REFERENCES CUSTOMER (Customer_ID) ON DELETE RESTRICT,
+    CONSTRAINT payment_appointment_customer FOREIGN KEY (Appointment_ID, Customer_ID)
+        REFERENCES WORKSHOP_APPOINTMENT (appointment_id, customer_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
 
 -- Spare parts inventory (Member C)
 CREATE TABLE IF NOT EXISTS spare_parts (

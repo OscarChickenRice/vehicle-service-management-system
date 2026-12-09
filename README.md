@@ -9,6 +9,7 @@ A team project for an independent vehicle workshop. The current combined version
 - Service appointment booking and management through the Flask API
 - Spare parts inventory CRUD connected to MySQL
 - Low-stock alert based on `quantity < minimum_stock`
+- Payment CRUD and search, linked to customers and their appointments
 - Role-based API protection for customer and workshop accounts
 
 ## Project structure
@@ -18,11 +19,13 @@ vehicle-service-management-system/
 ├── app/
 │   ├── main.py
 │   ├── accounts.py
+│   ├── payment_ui.py
 │   └── records.py
 ├── backend/
 │   ├── server.py
 │   ├── auth.py
 │   ├── appointments.py
+│   ├── payments.py
 │   ├── validation.py
 │   └── schema.sql
 ├── .env.example
@@ -86,7 +89,7 @@ The app uses `http://127.0.0.1:5000/api` by default. If the backend runs elsewhe
 
 ## Database notes
 
-`backend/schema.sql` creates the `vehicle_workshop` database and its customer, vehicle, account, session, appointment and spare-parts tables. The spare-parts table stores part name, quantity, minimum stock and unit price.
+`backend/schema.sql` creates the `vehicle_workshop` database and its customer, vehicle, account, session, appointment, payment and spare-parts tables. A payment is tied to a customer and an appointment owned by that customer. The spare-parts table stores part name, quantity, minimum stock and unit price.
 
 If you already created the `spare_parts` table manually, compare its columns with the definition in `backend/schema.sql` before running the SQL file. The expected columns are `part_id`, `part_name`, `quantity`, `minimum_stock` and `unit_price`.
 
@@ -102,7 +105,7 @@ This is an integration build, not a claim that every planned assignment module i
 | Spare Parts Inventory Management | API and app UI included; MySQL-backed |
 | Low Stock Alert | Included |
 | Maintenance Management | Not yet implemented |
-| Payment Management | Not yet implemented |
+| Payment Management | API and dark-theme app UI included; test with your MySQL database before presenting |
 | Automatic Service Cost Calculation | Not yet implemented |
 | Vehicle Service History | Not yet implemented |
 

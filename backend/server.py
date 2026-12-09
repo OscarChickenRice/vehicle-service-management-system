@@ -11,6 +11,7 @@ import mysql.connector
 
 from appointments import register_appointments
 from auth import register_auth
+from payments import register_payments
 from validation import customer_values, vehicle_values, spare_part_values
 
 app = Flask(__name__)
@@ -49,6 +50,7 @@ def connect():
 
 register_auth(app, connect)
 register_appointments(app, connect)
+register_payments(app, connect)
 
 
 @app.errorhandler(mysql.connector.Error)

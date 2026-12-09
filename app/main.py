@@ -3,6 +3,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 
 from accounts import account_controls
+from payment_ui import payment_controls
 from records import FORMS, call_api, record_controls
 
 # Inventory is loaded from MySQL through the Flask API after staff sign in.
@@ -173,13 +174,14 @@ def main(page: ft.Page):
         name = (name_input.value or "").strip()
         try:
             quantity, minimum = int(quantity_input.value), int(minimum_input.value)
-            if not name or quantity < 0 or minimum < 0:
+            price = (price_input.value or "").strip()
+            if not name or quantity < 0 or minimum < 0 or not price:
                 raise ValueError
             api("spare-parts", "POST", {
                 "part_name": name,
                 "quantity": quantity,
                 "minimum_stock": minimum,
-                "unit_price": "0.00",
+                "unit_price": price,
             })
             refresh_parts()
         except ValueError:
@@ -188,30 +190,30 @@ def main(page: ft.Page):
         except RuntimeError as error:
             show_message(str(error))
             return
-        name_input.value = quantity_input.value = minimum_input.value = ""
+        name_input.value = quantity_input.value = minimum_input.value = price_input.value = ""
+        show_view("inventory")
         show_message("Spare part added successfully.")
 
     def update_part(e):
-        name = (update_name_input.value or "").strip()
+        selected_id = update_selector.value
+        part = next((item for item in parts if str(item["part_id"]) == str(selected_id)), None)
+        name = (update_part_name_input.value or "").strip()
         try:
             quantity = int(update_quantity_input.value)
-            if not name or quantity < 0:
+            minimum = int(update_minimum_input.value)
+            price = (update_price_input.value or "").strip()
+            if part is None or not name or quantity < 0 or minimum < 0 or not price:
                 raise ValueError
         except ValueError:
-            update_message.value = "Please enter a valid part name and quantity."
-            page.update()
-            return
-        part = next((item for item in parts if item["name"].casefold() == name.casefold()), None)
-        if part is None:
-            update_message.value = "Spare part not found."
+            update_message.value = "Enter a part, name, non-negative whole quantities, and a unit price."
             page.update()
             return
         try:
             api(f"spare-parts/{part['part_id']}", "PUT", {
-                "part_name": part["name"],
+                "part_name": name,
                 "quantity": quantity,
-                "minimum_stock": part["minimum"],
-                "unit_price": str(part["unit_price"]),
+                "minimum_stock": minimum,
+                "unit_price": price,
             })
             refresh_parts()
         except RuntimeError as error:
@@ -219,7 +221,19 @@ def main(page: ft.Page):
             page.update()
             return
         update_message.value = "Spare part updated successfully."
-        update_name_input.value = update_quantity_input.value = ""
+        show_view("inventory")
+
+    def load_selected_part(_=None):
+        part = next((item for item in parts if str(item["part_id"]) == str(update_selector.value)), None)
+        if part is None:
+            update_part_name_input.value = update_quantity_input.value = ""
+            update_minimum_input.value = update_price_input.value = ""
+        else:
+            update_part_name_input.value = part["name"]
+            update_quantity_input.value = str(part["quantity"])
+            update_minimum_input.value = str(part["minimum"])
+            update_price_input.value = f"{part['unit_price']:.2f}"
+        update_message.value = ""
         page.update()
 
     def delete_part(e):
@@ -238,13 +252,17 @@ def main(page: ft.Page):
             return
         delete_message.value = "Spare part deleted successfully."
         delete_name_input.value = ""
-        page.update()
+        show_view("inventory")
 
     name_input = ft.TextField(label="Spare Part Name")
     quantity_input = ft.TextField(label="Quantity")
     minimum_input = ft.TextField(label="Minimum Stock")
-    update_name_input = ft.TextField(label="Spare Part Name")
+    price_input = ft.TextField(label="Unit Price", hint_text="e.g. 25.50")
+    update_selector = ft.Dropdown(label="Select Spare Part", on_select=load_selected_part)
+    update_part_name_input = ft.TextField(label="Part Name")
     update_quantity_input = ft.TextField(label="New Quantity")
+    update_minimum_input = ft.TextField(label="Minimum Stock")
+    update_price_input = ft.TextField(label="Unit Price", hint_text="e.g. 25.50")
     update_message = ft.Text()
     delete_name_input = ft.TextField(label="Spare Part Name")
     delete_message = ft.Text()
@@ -316,6 +334,7 @@ def main(page: ft.Page):
                 nav_button(ft.Icons.CALENDAR_MONTH, "appointments"),
                 nav_button(ft.Icons.PEOPLE_OUTLINE, "customers"),
                 nav_button(ft.Icons.DIRECTIONS_CAR_OUTLINED, "vehicles"),
+                nav_button(ft.Icons.ATTACH_MONEY, "payments"),
             ], alignment=ft.MainAxisAlignment.SPACE_AROUND),
             padding=6,
             border_radius=28,
@@ -337,6 +356,7 @@ def main(page: ft.Page):
             ft.Container(height=16),
             surface(ft.Column([
                 glass_button("Manage Accounts", ft.Icons.MANAGE_ACCOUNTS, lambda _: show_view("accounts")),
+                glass_button("Payment Management", ft.Icons.ATTACH_MONEY, lambda _: show_view("payments")),
                 glass_button("Customer Management", ft.Icons.PEOPLE_OUTLINE, lambda _: show_view("customers")),
                 glass_button("Vehicle Management", ft.Icons.DIRECTIONS_CAR_OUTLINED, lambda _: show_view("vehicles")),
             ], spacing=12)),
@@ -352,6 +372,7 @@ def main(page: ft.Page):
             cell("Part Name", expand=True, bold=True),
             cell("Qty", width=38, bold=True),
             cell("Min", width=38, bold=True),
+            cell("Price", width=58, bold=True),
             cell("Status", width=85, bold=True),
         ])
         rows = []
@@ -362,6 +383,7 @@ def main(page: ft.Page):
                 cell(part["name"], expand=True),
                 cell(str(part["quantity"]), width=38),
                 cell(str(part["minimum"]), width=38),
+                cell(f"{part['unit_price']:.2f}", width=58),
                 cell(status, width=85, color=color),
             ]))
         return ft.Column([
@@ -694,6 +716,13 @@ def main(page: ft.Page):
             except RuntimeError as error:
                 render([heading("Spare Parts Inventory"), surface(ft.Text(str(error)))])
                 return
+            if view == "update":
+                update_selector.options = [
+                    ft.DropdownOption(key=str(part["part_id"]), text=part["name"])
+                    for part in parts
+                ]
+                update_selector.value = str(parts[0]["part_id"]) if parts else None
+                load_selected_part()
         if view in {
             "appointments", "book_appointment", "edit_appointment", "cancel_appointment",
             "search_appointments", "view_appointments", "customer_appointments",
@@ -729,6 +758,10 @@ def main(page: ft.Page):
                 ]
             render(controls)
             return
+        if view == "payments":
+            active_view = view
+            payment_controls(page, api, heading, surface, glass_button, render)
+            return
         if view == "accounts":
             active_view = view
             render(account_controls(page, heading, surface, glass_button, render, api, session["role"] == "superadmin"))
@@ -740,8 +773,8 @@ def main(page: ft.Page):
         active_view = "appointments" if view in {"appointments", "book_appointment", "edit_appointment", "cancel_appointment", "search_appointments", "view_appointments"} else ("inventory" if view in {"add", "update", "delete", "search"} else view)
         controls = {
             "home": home_controls(),
-            "add": [heading("Add Spare Part"), name_input, quantity_input, minimum_input, glass_button("Add Spare Part", ft.Icons.ADD, add_part)],
-            "update": [heading("Update Spare Part"), update_name_input, update_quantity_input, glass_button("Update Quantity", ft.Icons.EDIT, update_part), update_message],
+            "add": [heading("Add Spare Part"), name_input, quantity_input, minimum_input, price_input, glass_button("Add Spare Part", ft.Icons.ADD, add_part)],
+            "update": [heading("Edit Spare Part"), update_selector, update_part_name_input, update_quantity_input, update_minimum_input, update_price_input, glass_button("Save Spare Part", ft.Icons.EDIT, update_part), update_message],
             "delete": [heading("Delete Spare Part"), delete_name_input, glass_button("Delete Spare Part", ft.Icons.DELETE, delete_part), delete_message],
             "search": search_part_controls(),
             "inventory": inventory_controls(),
