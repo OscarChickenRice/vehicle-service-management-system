@@ -57,8 +57,8 @@ CREATE TABLE IF NOT EXISTS WORKSHOP_APPOINTMENT (
     time_slot VARCHAR(20) NOT NULL,
     bay VARCHAR(20) NOT NULL,
     notes VARCHAR(1000) NOT NULL DEFAULT '',
-    status VARCHAR(20) NOT NULL DEFAULT 'Scheduled',
-    active_slot TINYINT GENERATED ALWAYS AS (IF(status = 'Cancelled', NULL, 1)) STORED,
+    Appointment_Status ENUM('Pending', 'Confirmed', 'In Progress', 'Completed', 'Cancelled') NOT NULL DEFAULT 'Pending',
+    active_slot TINYINT GENERATED ALWAYS AS (IF(Appointment_Status = 'Cancelled', NULL, 1)) STORED,
     UNIQUE KEY appointment_slot (date, time_slot, bay, active_slot),
     INDEX (customer_id),
     FOREIGN KEY (customer_id) REFERENCES CUSTOMER (Customer_ID) ON DELETE RESTRICT

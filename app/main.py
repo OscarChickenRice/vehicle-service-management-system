@@ -3,8 +3,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 
 from accounts import account_controls
-from payment_ui import payment_controls
-from maintenance_ui import maintenance_controls
+from payment_ui import customer_payment_controls, payment_controls
+from maintenance_ui import customer_service_history_controls, maintenance_controls
 from records import (
     FORMS,
     call_api,
@@ -28,7 +28,7 @@ class Appointment:
     time_slot: str
     bay: str
     notes: str = ""
-    status: str = "Scheduled"
+    appointment_status: str = "Pending"
     customer_id: int | None = None
 
 
@@ -36,7 +36,7 @@ class Appointment:
 SERVICE_TYPES = ["Oil Change", "Brake Service", "Diagnostics", "General Maintenance"]
 TIME_SLOTS = ["09:00–10:30", "10:30–12:00", "13:30–15:00", "15:00–16:30"]
 BAYS = ["Bay 1", "Bay 2", "Bay 3"]
-STATUSES = ["Scheduled", "Checked-In", "In Progress", "Completed", "Cancelled"]
+STATUSES = ["Pending", "Confirmed", "In Progress", "Completed", "Cancelled"]
 
 
 def check_stock(quantity, minimum):
@@ -500,7 +500,7 @@ async def main(page: ft.Page):
         return [ft.DropdownOption(key=value, text=value) for value in values]
 
     def active_conflict(date, time_slot, bay, exclude_id=None):
-        return next((item for item in appointments if item.appointment_id != exclude_id and item.status != "Cancelled" and item.date == date and item.time_slot == time_slot and item.bay == bay), None)
+        return next((item for item in appointments if item.appointment_id != exclude_id and item.appointment_status != "Cancelled" and item.date == date and item.time_slot == time_slot and item.bay == bay), None)
 
     def conflict_message(date, time_slot, bay, exclude_id=None):
         open_bays = [candidate for candidate in BAYS if not active_conflict(date, time_slot, candidate, exclude_id)]
@@ -522,7 +522,7 @@ async def main(page: ft.Page):
             "notes": ft.TextField(label="Notes (optional)", value=item.notes, multiline=True, min_lines=2, max_lines=4),
         }
         if include_status:
-            fields["status"] = ft.Dropdown(label="Status", value=item.status, options=option_list(STATUSES))
+            fields["appointment_status"] = ft.Dropdown(label="Appointment Status", value=item.appointment_status, options=option_list(STATUSES))
         return fields
 
     def validate_form(fields):
@@ -538,7 +538,7 @@ async def main(page: ft.Page):
         return True
 
     def status_badge(status):
-        colors = {"Scheduled": "#AFC9FF", "Checked-In": "#F5D98B", "In Progress": "#CFA9FF", "Completed": "#9DB9A8", "Cancelled": "#D79383"}
+        colors = {"Pending": "#F5D98B", "Confirmed": "#AFC9FF", "In Progress": "#CFA9FF", "Completed": "#9DB9A8", "Cancelled": "#D79383"}
         return ft.Container(content=ft.Text(status, size=12, color=colors.get(status, "#E3E6E8")), padding=ft.Padding.symmetric(horizontal=10, vertical=5), border_radius=20, bgcolor=ft.Colors.with_opacity(0.16, colors.get(status, "#E3E6E8")))
 
     def appointment_cards(items):
@@ -547,7 +547,7 @@ async def main(page: ft.Page):
         cards = []
         for item in sorted(items, key=lambda record: (record.date, record.time_slot, record.bay)):
             cards.append(surface(ft.Column([
-                ft.Row([ft.Column([ft.Text(item.customer_name, size=18, weight=ft.FontWeight.BOLD, color="#F3F4F6"), ft.Text(f"{item.plate} · {item.vehicle_model}", color="#A9B0B4")], expand=True), status_badge(item.status)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.Row([ft.Column([ft.Text(item.customer_name, size=18, weight=ft.FontWeight.BOLD, color="#F3F4F6"), ft.Text(f"{item.plate} · {item.vehicle_model}", color="#A9B0B4")], expand=True), status_badge(item.appointment_status)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 ft.Text(f"{item.service_type} · {item.date} · {item.time_slot}", color="#DDE4E8"),
                 ft.Text(f"{item.bay}  |  {item.phone}", color="#A9B0B4"),
                 ft.Text(f"Notes: {item.notes}" if item.notes else "No additional notes.", size=12, color="#899296"),
@@ -592,7 +592,7 @@ async def main(page: ft.Page):
         return [heading("Book Appointment"), surface(ft.Column([*fields.values(), glass_button("Save Appointment", ft.Icons.CALENDAR_MONTH, save)], spacing=12))]
 
     def edit_appointment_controls():
-        editable = [item for item in appointments if item.status != "Cancelled"]
+        editable = [item for item in appointments if item.appointment_status not in {"Cancelled", "Completed"}]
         if not editable:
             return [heading("Update / Reschedule"), surface(ft.Text("There are no active appointments to update.", color="#A9B0B4"))]
         selected = editable[0]
@@ -601,7 +601,7 @@ async def main(page: ft.Page):
 
         def load_selected(e):
             item = next(record for record in appointments if record.appointment_id == int(selector.value))
-            mapping = {"customer": item.customer_name, "phone": item.phone, "plate": item.plate, "model": item.vehicle_model, "service": item.service_type, "date": item.date, "time": item.time_slot, "bay": item.bay, "notes": item.notes, "status": item.status}
+            mapping = {"customer": item.customer_name, "phone": item.phone, "plate": item.plate, "model": item.vehicle_model, "service": item.service_type, "date": item.date, "time": item.time_slot, "bay": item.bay, "notes": item.notes, "appointment_status": item.appointment_status}
             for key, value in mapping.items():
                 fields[key].value = value
             page.update()
@@ -612,7 +612,7 @@ async def main(page: ft.Page):
             if not validate_form(fields):
                 return
             item = next(record for record in appointments if record.appointment_id == int(selector.value))
-            if fields["status"].value != "Cancelled":
+            if fields["appointment_status"].value != "Cancelled":
                 conflict = active_conflict(fields["date"].value.strip(), fields["time"].value, fields["bay"].value, item.appointment_id)
                 if conflict:
                     show_message(conflict_message(fields["date"].value.strip(), fields["time"].value, fields["bay"].value, item.appointment_id))
@@ -621,7 +621,7 @@ async def main(page: ft.Page):
                 item.appointment_id, fields["customer"].value.strip(), fields["phone"].value.strip(),
                 fields["plate"].value.strip().upper(), fields["model"].value.strip(),
                 fields["service"].value, fields["date"].value.strip(), fields["time"].value,
-                fields["bay"].value, (fields["notes"].value or "").strip(), fields["status"].value,
+                fields["bay"].value, (fields["notes"].value or "").strip(), fields["appointment_status"].value,
             )
             if not save_appointment(f"appointments/{item.appointment_id}", "PUT", asdict(updated)):
                 return
@@ -632,11 +632,11 @@ async def main(page: ft.Page):
     def cancel_appointment_controls():
         if not appointments:
             return [heading("Cancel / Delete"), surface(ft.Text("No appointments available.", color="#A9B0B4"))]
-        selector = ft.Dropdown(label="Select Appointment", value=str(appointments[0].appointment_id), options=[ft.DropdownOption(key=str(item.appointment_id), text=f"#{item.appointment_id} · {item.customer_name} · {item.date} · {item.status}") for item in appointments])
+        selector = ft.Dropdown(label="Select Appointment", value=str(appointments[0].appointment_id), options=[ft.DropdownOption(key=str(item.appointment_id), text=f"#{item.appointment_id} · {item.customer_name} · {item.date} · {item.appointment_status}") for item in appointments])
 
         def cancel(e):
             item = next(record for record in appointments if record.appointment_id == int(selector.value))
-            if save_appointment(f"appointments/{item.appointment_id}", "PUT", {**asdict(item), "status": "Cancelled"}):
+            if save_appointment(f"appointments/{item.appointment_id}", "PUT", {**asdict(item), "appointment_status": "Cancelled"}):
                 show_view("view_appointments")
                 show_message("Appointment cancelled. Its bay and time slot are available again.")
 
@@ -654,7 +654,7 @@ async def main(page: ft.Page):
 
     def filtered_appointments(query="", date="", status="All", bay="All"):
         query = query.lower().strip()
-        return [item for item in appointments if (not query or query in item.customer_name.lower() or query in item.phone.lower() or query in item.plate.lower()) and (not date or item.date == date) and (status == "All" or item.status == status) and (bay == "All" or item.bay == bay)]
+        return [item for item in appointments if (not query or query in item.customer_name.lower() or query in item.phone.lower() or query in item.plate.lower()) and (not date or item.date == date) and (status == "All" or item.appointment_status == status) and (bay == "All" or item.bay == bay)]
 
     def list_appointments_controls(title, search_mode=False):
         query = ft.TextField(label="Customer name, phone, or plate")
@@ -713,10 +713,59 @@ async def main(page: ft.Page):
         ], spacing=12))]
 
     def customer_appointment_controls():
+        upcoming = [item for item in appointments if item.appointment_status in {"Pending", "Confirmed"}]
+        in_progress = [item for item in appointments if item.appointment_status == "In Progress"]
+
+        def customer_card(item):
+            controls = [
+                ft.Row([
+                    ft.Column([
+                        ft.Text(f"Appointment #{item.appointment_id}", size=18, weight=ft.FontWeight.BOLD, color="#F3F4F6"),
+                        ft.Text(f"{item.plate} · {item.vehicle_model}", color="#A9B0B4"),
+                    ], expand=True),
+                    status_badge(item.appointment_status),
+                ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.Text(f"{item.service_type} · {item.date} · {item.time_slot}", color="#DDE4E8"),
+                ft.Text(f"{item.bay} · {item.phone}", color="#A9B0B4"),
+                ft.Text(f"Notes: {item.notes}" if item.notes else "No additional notes.", size=12, color="#899296"),
+            ]
+            if item.appointment_status in {"Pending", "Confirmed"}:
+                def request_cancel(_):
+                    def confirm(_):
+                        page.pop_dialog()
+                        try:
+                            api(f"my-appointments/{item.appointment_id}/cancel", "POST", {})
+                        except RuntimeError as error:
+                            show_message(str(error))
+                            show_view("customer_appointments")
+                            return
+                        show_view("customer_appointments")
+                        show_message("Appointment cancelled. Any payment record remains unchanged.")
+
+                    page.show_dialog(ft.AlertDialog(
+                        title=ft.Text("Cancel appointment?"),
+                        content=ft.Text(f"Cancel appointment #{item.appointment_id} for {item.service_type}?"),
+                        actions=[
+                            ft.TextButton("Keep Appointment", on_click=lambda _: page.pop_dialog()),
+                            ft.TextButton("Cancel Appointment", on_click=confirm),
+                        ],
+                    ))
+
+                controls.append(ft.TextButton(
+                    "Cancel Appointment", icon=ft.Icons.EVENT_BUSY,
+                    on_click=request_cancel,
+                ))
+            return surface(ft.Column(controls, spacing=7))
+
         return [
             heading("My Appointments"),
             glass_button("Book Appointment", ft.Icons.ADD, lambda _: show_view("customer_booking")),
-            *appointment_cards(appointments),
+            heading("Upcoming Appointments"),
+            *(customer_card(item) for item in sorted(upcoming, key=lambda row: (row.date, row.time_slot))),
+            *([] if upcoming else [surface(ft.Text("No upcoming appointments.", color="#A9B0B4"))]),
+            heading("In Progress"),
+            *(customer_card(item) for item in sorted(in_progress, key=lambda row: (row.date, row.time_slot))),
+            *([] if in_progress else [surface(ft.Text("No appointments are currently in progress.", color="#A9B0B4"))]),
         ]
 
     def customer_booking_controls():
@@ -824,11 +873,18 @@ async def main(page: ft.Page):
                 controls = customer_appointment_controls()
             elif view == "customer_booking":
                 controls = customer_booking_controls()
+            elif view == "customer_my_payments":
+                customer_payment_controls(
+                    page, api, heading, surface, render,
+                    on_back=lambda: show_view("home"),
+                )
+                return
+
             elif view in {"customer_service_history", "maintenance"}:
                 active_view = view
-                maintenance_controls(
-                    page, api, heading, surface, glass_button, render,
-                    customer_mode=True, on_back=lambda: show_view("home"),
+                customer_service_history_controls(
+                    page, api, heading, surface, render,
+                    on_back=lambda: show_view("home"),
                 )
                 return
             else:
@@ -839,6 +895,7 @@ async def main(page: ft.Page):
                         glass_button("My Vehicles", ft.Icons.DIRECTIONS_CAR, lambda _: show_view("customer_vehicles")),
                         glass_button("My Appointments", ft.Icons.CALENDAR_MONTH, lambda _: show_view("customer_appointments")),
                         glass_button("My Service History", ft.Icons.BUILD_OUTLINED, lambda _: show_view("customer_service_history")),
+                        glass_button("My Payments", ft.Icons.PAYMENTS_OUTLINED, lambda _: show_view("customer_my_payments")),
                     ], spacing=12)),
                 ]
             render(controls)

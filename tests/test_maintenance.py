@@ -26,7 +26,7 @@ class MemoryMaintenanceStore:
         }
         self.appointments = {
             10: {"appointment_id": 10, "customer_id": 1, "date": date(2026, 12, 10),
-                 "service_type": "Oil Change", "plate": "WXY1234", "status": "Scheduled"},
+                 "service_type": "Oil Change", "plate": "WXY1234", "appointment_status": "Pending"},
         }
         self.spare_parts = {
             1: {"part_id": 1, "part_name": "Engine Oil 5W-30", "quantity": 5, "minimum_stock": 2, "unit_price": Decimal("45.00")},
@@ -160,9 +160,6 @@ class MemoryCursor:
                 Mileage=mileage, Service_Details=details, Labor_Cost=labor,
                 Status=status, Service_Date=sdate, Next_Service_Date=ndate,
             )
-        elif compact.startswith("UPDATE WORKSHOP_APPOINTMENT SET status = %s"):
-            status, appt_id = params
-            self.store.appointments[appt_id]["status"] = status
         elif compact.startswith("SELECT COALESCE(SUM(Quantity_Used * Unit_Price), 0) AS parts_cost"):
             mid = params[0]
             total = sum(Decimal(item["Quantity_Used"]) * item["Unit_Price"] for item in self.store.record_parts if item["Maintenance_ID"] == mid)
@@ -268,7 +265,7 @@ class MaintenanceTests(unittest.TestCase):
         mid = data["Maintenance_ID"]
         self.assertEqual(data["License_Plate"], "WXY1234")
         self.assertEqual(str(data["Total_Cost"]), "60.00")
-        self.assertEqual(self.store.appointments[10]["status"], "In Progress")
+        self.assertEqual(self.store.appointments[10]["appointment_status"], "Pending")
 
         added_part = self.client.post(f"/api/maintenance/{mid}/parts", json={"part_id": 1, "quantity_used": 2})
         self.assertEqual(added_part.status_code, 201)
@@ -292,7 +289,7 @@ class MaintenanceTests(unittest.TestCase):
 
         completed = self.client.put(f"/api/maintenance/{mid}", json={**self.valid_payload(), "status": "Completed"})
         self.assertEqual(completed.status_code, 200)
-        self.assertEqual(self.store.appointments[10]["status"], "Completed")
+        self.assertEqual(self.store.appointments[10]["appointment_status"], "Pending")
         self.assertEqual(len(self.client.get("/api/maintenance?q=WXY1234").get_json()), 1)
         self.assertEqual(self.client.get("/api/maintenance?q=missing").get_json(), [])
 

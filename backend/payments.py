@@ -56,6 +56,99 @@ def payment_values(data):
 
 
 def register_payments(app, connect):
+    @app.get("/api/my-payments")
+    def my_payments():
+        if g.account["Role"] != "customer":
+            return {"error": "Customer access is required."}, 403
+
+        customer_id = g.account["Customer_ID"]
+
+        if customer_id is None:
+            return {
+                "error": "Customer account is not linked to a customer profile."
+            }, 403
+        with connect() as db, db.cursor(dictionary=True, buffered=True) as cursor:
+            cursor.execute("""
+                SELECT
+                    p.Payment_ID,
+                    p.Appointment_ID,
+                    a.date AS Appointment_Date,
+                    a.service_type AS Appointment_Service,
+                    p.Amount,
+                    p.Payment_Method,
+                    p.Payment_Status,
+                    p.Payment_Date
+                FROM PAYMENT p
+                JOIN WORKSHOP_APPOINTMENT a
+                    ON a.appointment_id = p.Appointment_ID
+                WHERE p.Customer_ID = %s
+                ORDER BY p.Payment_Date DESC, p.Payment_ID DESC
+            """, (customer_id,))
+
+            rows = cursor.fetchall()
+
+            for row in rows:
+                if row["Appointment_Date"]:
+                    row["Appointment_Date"] = row["Appointment_Date"].isoformat()
+
+                if row["Payment_Date"]:
+                    row["Payment_Date"] = row["Payment_Date"].isoformat()
+
+            return jsonify(rows)
+
+    @app.post("/api/my-payments/<int:payment_id>/pay")
+    def pay_my_payment(payment_id):
+        if g.account["Role"] != "customer":
+            return {"error": "Customer access is required."}, 403
+
+        customer_id = g.account.get("Customer_ID")
+        if customer_id is None:
+            return {"error": "Customer account is not linked to a customer profile."}, 403
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {"payment_method"}:
+            return {"error": "Choose a payment method to continue."}, 400
+        method = data.get("payment_method")
+        if not isinstance(method, str) or method not in PAYMENT_METHODS:
+            return {"error": "Select Cash, Card, or Online Banking as the payment method."}, 400
+
+        with connect() as db, db.cursor(dictionary=True, buffered=True) as cursor:
+            cursor.execute("""
+                SELECT Payment_ID, Payment_Status
+                FROM PAYMENT
+                WHERE Payment_ID = %s AND Customer_ID = %s
+                FOR UPDATE
+            """, (payment_id, customer_id))
+            payment = cursor.fetchone()
+            if payment is None:
+                return {"error": "Payment not found."}, 404
+            if payment["Payment_Status"] != "Pending":
+                return {"error": "Only pending payments can be paid."}, 409
+
+            cursor.execute("""
+                UPDATE PAYMENT
+                SET Payment_Method = %s, Payment_Status = 'Paid', Payment_Date = CURRENT_DATE
+                WHERE Payment_ID = %s AND Customer_ID = %s AND Payment_Status = 'Pending'
+            """, (method, payment_id, customer_id))
+            if cursor.rowcount == 0:
+                return {"error": "Only pending payments can be paid."}, 409
+
+            db.commit()
+            cursor.execute("""
+                SELECT p.Payment_ID, p.Customer_ID, c.Cus_Name AS Customer_Name,
+                       c.Phone AS Customer_Phone, p.Appointment_ID, a.date AS Appointment_Date,
+                       a.service_type AS Appointment_Service, p.Amount, p.Payment_Method,
+                       p.Payment_Status, p.Payment_Date
+                FROM PAYMENT p
+                JOIN CUSTOMER c ON c.Customer_ID = p.Customer_ID
+                JOIN WORKSHOP_APPOINTMENT a ON a.appointment_id = p.Appointment_ID
+                WHERE p.Payment_ID = %s AND p.Customer_ID = %s
+            """, (payment_id, customer_id))
+            record = cursor.fetchone()
+            record["Appointment_Date"] = record["Appointment_Date"].isoformat()
+            record["Payment_Date"] = record["Payment_Date"].isoformat()
+            return jsonify(record)
+
     @app.route("/api/payments", methods=["GET", "POST"])
     @app.route("/api/payments/<int:payment_id>", methods=["GET", "PUT", "DELETE"])
     def payment_records(payment_id=None):

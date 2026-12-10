@@ -172,3 +172,84 @@ def payment_controls(page, api, heading, surface, button, render):
 
     show_list()
     return []
+
+
+def customer_payment_controls(page, api, heading, surface, render, on_back):
+    def show_list(notice=""):
+        message = ft.Text(notice, color="#D79383")
+        try:
+            payments = api("my-payments")
+        except RuntimeError as error:
+            render([
+                heading("My Payments"), surface(ft.Text(str(error))),
+                ft.TextButton("Back to Customer Portal", on_click=lambda _: on_back()),
+            ])
+            return
+
+        cards = []
+        if not payments:
+            cards.append(surface(ft.Text("You have no payment records yet.", color="#A9B0B4")))
+
+        for payment in payments:
+            status = payment["Payment_Status"]
+            method = ft.Dropdown(
+                label="Payment Method",
+                value=payment["Payment_Method"] if payment["Payment_Method"] in METHODS else None,
+                options=[ft.DropdownOption(key=item, text=item) for item in METHODS],
+                disabled=status != "Pending",
+            )
+            notice_for_payment = ft.Text(color="#D79383")
+
+            def confirm_payment(_, item=payment, method_field=method, item_notice=notice_for_payment):
+                if not method_field.value:
+                    item_notice.value = "Choose Cash, Card, or Online Banking."
+                    page.update()
+                    return
+
+                def pay(_):
+                    page.pop_dialog()
+                    try:
+                        api(f"my-payments/{item['Payment_ID']}/pay", "POST", {
+                            "payment_method": method_field.value,
+                        })
+                    except RuntimeError as error:
+                        show_list(notice=str(error))
+                        return
+                    show_list(notice=f"Payment #{item['Payment_ID']} marked Paid (simulated).")
+
+                page.show_dialog(ft.AlertDialog(
+                    title=ft.Text("Confirm simulated payment"),
+                    content=ft.Text(
+                        f"Mark payment #{item['Payment_ID']} for RM {float(item['Amount']):,.2f} "
+                        f"as Paid using {method_field.value}? No money will be charged."
+                    ),
+                    actions=[
+                        ft.TextButton("Cancel", on_click=lambda _: page.pop_dialog()),
+                        ft.TextButton("Confirm Payment", on_click=pay),
+                    ],
+                ))
+
+            details = [
+                ft.Row([
+                    ft.Text(f"Payment #{payment['Payment_ID']}", weight=ft.FontWeight.BOLD, size=18, expand=True),
+                    ft.Text(status, color={"Pending": "#F5D98B", "Paid": "#9DB9A8", "Refunded": "#D79383"}.get(status)),
+                ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.Text(f"Appointment #{payment['Appointment_ID']} · {payment['Appointment_Service']}"),
+                ft.Text(f"RM {float(payment['Amount']):,.2f}", color="#DDE4E8"),
+                ft.Text(f"{payment['Payment_Method']} · {payment['Payment_Date']}", color="#A9B0B4"),
+            ]
+            if status == "Pending":
+                details.extend([
+                    method,
+                    ft.TextButton("Pay Now", icon=ft.Icons.PAYMENTS_OUTLINED, on_click=confirm_payment),
+                    notice_for_payment,
+                ])
+            cards.append(surface(ft.Column(details, spacing=7)))
+
+        render([
+            heading("My Payments"), message, *cards,
+            ft.TextButton("Back to Customer Portal", on_click=lambda _: on_back()),
+        ])
+
+    show_list()
+    return []

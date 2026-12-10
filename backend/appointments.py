@@ -5,39 +5,123 @@ from mysql.connector import IntegrityError
 
 
 FIELDS = ("customer_name", "phone", "plate", "vehicle_model", "service_type",
-          "date", "time_slot", "bay", "notes", "status")
+          "date", "time_slot", "bay", "notes", "appointment_status")
+DB_FIELDS = {field: "Appointment_Status" if field == "appointment_status" else field for field in FIELDS}
 SERVICE_TYPES = {"Oil Change", "Brake Service", "Diagnostics", "General Maintenance"}
 TIME_SLOTS = {"09:00–10:30", "10:30–12:00", "13:30–15:00", "15:00–16:30"}
 BAYS = {"Bay 1", "Bay 2", "Bay 3"}
-STATUSES = {"Scheduled", "Checked-In", "In Progress", "Completed", "Cancelled"}
+APPOINTMENT_STATUSES = {"Pending", "Confirmed", "In Progress", "Completed", "Cancelled"}
+STATUS_TRANSITIONS = {
+    "Pending": {"Confirmed", "Cancelled"},
+    "Confirmed": {"In Progress", "Cancelled"},
+    "In Progress": {"Completed"},
+    "Completed": set(),
+    "Cancelled": set(),
+}
+
+
+def valid_status_transition(current, requested):
+    return requested == current or requested in STATUS_TRANSITIONS.get(current, set())
 
 
 def register_appointments(app, connect):
+    @app.get("/api/my-service-history")
+    def my_service_history():
+        if g.account["Role"] != "customer":
+            return {"error": "Customer access is required."}, 403
+        customer_id = g.account.get("Customer_ID")
+        if customer_id is None:
+            return {"error": "Customer account is not linked to a customer profile."}, 403
+
+        with connect() as db, db.cursor(dictionary=True, buffered=True) as cursor:
+            cursor.execute("""
+                SELECT a.appointment_id, a.service_type, a.date AS Appointment_Date,
+                       a.time_slot, a.bay, a.plate, a.vehicle_model, a.notes,
+                       a.Appointment_Status AS appointment_status,
+                       m.Maintenance_ID, m.Mechanic_Name, m.Mileage,
+                       m.Service_Details, m.Labor_Cost, m.Parts_Cost,
+                       m.Total_Cost, m.Service_Date, m.Next_Service_Date,
+                       m.Status AS Maintenance_Status
+                FROM WORKSHOP_APPOINTMENT a
+                LEFT JOIN MAINTENANCE_RECORD m ON m.Appointment_ID = a.appointment_id
+                WHERE a.customer_id = %s AND a.Appointment_Status = 'Completed'
+                ORDER BY COALESCE(m.Service_Date, a.date) DESC, a.appointment_id DESC
+            """, (customer_id,))
+            rows = cursor.fetchall()
+            for row in rows:
+                for key in ("Appointment_Date", "Service_Date", "Next_Service_Date"):
+                    if row.get(key) is not None and hasattr(row[key], "isoformat"):
+                        row[key] = row[key].isoformat()
+            return jsonify(rows)
+
+    @app.post("/api/my-appointments/<int:appointment_id>/cancel")
+    def cancel_my_appointment(appointment_id):
+        if g.account["Role"] != "customer":
+            return {"error": "Customer access is required."}, 403
+        customer_id = g.account.get("Customer_ID")
+        if customer_id is None:
+            return {"error": "Customer account is not linked to a customer profile."}, 403
+
+        with connect() as db, db.cursor(dictionary=True, buffered=True) as cursor:
+            cursor.execute("""
+                SELECT Appointment_Status
+                FROM WORKSHOP_APPOINTMENT
+                WHERE appointment_id = %s AND customer_id = %s
+                FOR UPDATE
+            """, (appointment_id, customer_id))
+            appointment = cursor.fetchone()
+            if appointment is None:
+                return {"error": "Appointment not found."}, 404
+            if appointment["Appointment_Status"] not in {"Pending", "Confirmed"}:
+                return {"error": "Only pending or confirmed appointments can be cancelled."}, 409
+
+            cursor.execute("""
+                UPDATE WORKSHOP_APPOINTMENT
+                SET Appointment_Status = 'Cancelled'
+                WHERE appointment_id = %s AND customer_id = %s
+                  AND Appointment_Status IN ('Pending', 'Confirmed')
+            """, (appointment_id, customer_id))
+            if cursor.rowcount == 0:
+                return {"error": "Only pending or confirmed appointments can be cancelled."}, 409
+            db.commit()
+            return {"message": "Appointment cancelled."}
+
     @app.route("/api/appointments", methods=["GET", "POST"])
     @app.route("/api/appointments/<int:appointment_id>", methods=["PUT", "DELETE"])
     def appointment_records(appointment_id=None):
-        customer = g.account["Role"] == "customer"
+        role = g.account["Role"]
+        customer = role == "customer"
+        if not customer and role not in {"admin", "superadmin"}:
+            return {"error": "Workshop staff access is required to manage appointments."}, 403
         owner = g.account["Customer_ID"] if customer else None
         if customer and appointment_id is not None:
             return {"error": "Workshop staff manage existing appointments."}, 403
 
         with connect() as db, db.cursor(dictionary=True, buffered=True) as cursor:
             if request.method == "GET":
-                columns = ", ".join(FIELDS)
+                columns = ", ".join(
+                    f"{DB_FIELDS[field]} AS {field}" for field in FIELDS
+                )
                 sql = f"SELECT appointment_id, customer_id, {columns} FROM WORKSHOP_APPOINTMENT"
-                cursor.execute(sql + " WHERE customer_id = %s", (owner,)) if customer else cursor.execute(sql)
+                if customer:
+                    cursor.execute(sql + " WHERE customer_id = %s AND Appointment_Status IN ('Pending', 'Confirmed', 'In Progress')", (owner,))
+                else:
+                    cursor.execute(sql)
                 rows = cursor.fetchall()
                 for row in rows:
                     row["date"] = row["date"].isoformat()
                 return jsonify(rows)
 
+            current_status = None
             if appointment_id is not None:
                 cursor.execute(
-                    "SELECT appointment_id FROM WORKSHOP_APPOINTMENT WHERE appointment_id = %s FOR UPDATE",
+                    "SELECT appointment_id, Appointment_Status FROM WORKSHOP_APPOINTMENT WHERE appointment_id = %s FOR UPDATE",
                     (appointment_id,),
                 )
-                if not cursor.fetchone():
+                current = cursor.fetchone()
+                if not current:
                     return {"error": "Appointment not found."}, 404
+                current_status = current["Appointment_Status"]
             if request.method == "DELETE":
                 cursor.execute("DELETE FROM WORKSHOP_APPOINTMENT WHERE appointment_id = %s", (appointment_id,))
                 db.commit()
@@ -60,9 +144,9 @@ def register_appointments(app, connect):
                 if not vehicle:
                     return {"error": "Select one of your own vehicles."}, 403
                 data.update(vehicle)
-                data["status"] = "Scheduled"
+                data["appointment_status"] = "Pending"
 
-            data.setdefault("status", "Scheduled")
+            data.setdefault("appointment_status", "Pending")
             data.setdefault("notes", "")
             for field, limit in zip(FIELDS, (100, 40, 20, 105, 40, 10, 20, 20, 1000, 20)):
                 value = data.get(field)
@@ -76,13 +160,21 @@ def register_appointments(app, connect):
             except ValueError:
                 return {"error": "Use YYYY-MM-DD for the appointment date."}, 400
             if (data["service_type"] not in SERVICE_TYPES or data["time_slot"] not in TIME_SLOTS
-                    or data["bay"] not in BAYS or data["status"] not in STATUSES):
+                    or data["bay"] not in BAYS or data["appointment_status"] not in APPOINTMENT_STATUSES):
                 return {"error": "Select valid appointment options."}, 400
+
+            if appointment_id is None and data["appointment_status"] != "Pending":
+                return {"error": "New appointments must start as Pending."}, 400
+
+            if appointment_id is not None and not valid_status_transition(
+                current_status, data["appointment_status"]
+            ):
+                return {"error": f"Appointment status cannot change from {current_status} to {data['appointment_status']}."}, 409
 
             values = tuple(data[field] for field in FIELDS)
             try:
                 if appointment_id is None:
-                    columns = ", ".join(FIELDS)
+                    columns = ", ".join(f"`{DB_FIELDS[field]}`" for field in FIELDS)
                     markers = ", ".join(["%s"] * (len(FIELDS) + 1))
                     cursor.execute(
                         f"INSERT INTO WORKSHOP_APPOINTMENT (customer_id, {columns}) VALUES ({markers})",
@@ -90,7 +182,7 @@ def register_appointments(app, connect):
                     )
                     db.commit()
                     return {"appointment_id": cursor.lastrowid}, 201
-                assignments = ", ".join(f"`{field}` = %s" for field in FIELDS)
+                assignments = ", ".join(f"`{DB_FIELDS[field]}` = %s" for field in FIELDS)
                 cursor.execute(
                     f"UPDATE WORKSHOP_APPOINTMENT SET {assignments} WHERE appointment_id = %s",
                     (*values, appointment_id),

@@ -398,4 +398,54 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
         ))
 
     show_list()
+
+
+def customer_service_history_controls(page, api, heading, surface, render, on_back):
+    controls = [heading("My Service History")]
+    try:
+        appointments = api("my-service-history")
+    except RuntimeError as error:
+        render([
+            *controls, surface(ft.Text(str(error))),
+            ft.TextButton("Back to Customer Portal", on_click=lambda _: on_back()),
+        ])
+        return
+
+    if not appointments:
+        controls.append(surface(ft.Text("Completed services will appear here.", color="#A9B0B4")))
+    for appointment in appointments:
+        details = [
+            ft.Row([
+                ft.Text(
+                    f"Appointment #{appointment['appointment_id']} · {appointment['plate']}",
+                    size=18, weight=ft.FontWeight.BOLD, expand=True,
+                ),
+                ft.Text("Completed", color=_status_color("Completed")),
+            ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+            ft.Text(
+                f"{appointment['service_type']} · {appointment['Appointment_Date']} · "
+                f"{appointment['time_slot']}",
+                color="#DDE4E8",
+            ),
+            ft.Text(f"{appointment['vehicle_model']} · {appointment['bay']}", color="#A9B0B4"),
+        ]
+        if appointment.get("Maintenance_ID"):
+            details.extend([
+                ft.Text(
+                    f"Job #{appointment['Maintenance_ID']} · {appointment.get('Mechanic_Name') or 'Mechanic not recorded'}",
+                    color="#899296", size=12,
+                ),
+                ft.Text(appointment.get("Service_Details") or "No service details recorded.", color="#E3E6E8"),
+                ft.Text(
+                    f"Mileage: {int(appointment.get('Mileage') or 0):,} km · "
+                    f"Total: RM {float(appointment.get('Total_Cost') or 0):,.2f}",
+                    color="#9DB9A8",
+                ),
+            ])
+        else:
+            details.append(ft.Text("Maintenance details have not been recorded yet.", color="#899296", size=12))
+        controls.append(surface(ft.Column(details, spacing=7)))
+
+    controls.append(ft.TextButton("Back to Customer Portal", on_click=lambda _: on_back()))
+    render(controls)
     return []

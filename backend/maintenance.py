@@ -318,12 +318,6 @@ def register_maintenance(app, connect):
                 _recalculate_costs(cursor, maintenance_id)
                 created = False
 
-            if appointment_id is not None and status in {"In Progress", "Completed"}:
-                cursor.execute(
-                    "UPDATE WORKSHOP_APPOINTMENT SET status = %s WHERE appointment_id = %s",
-                    (status, appointment_id),
-                )
-
             db.commit()
             record = _fetch_maintenance_list(cursor, maintenance_id=maintenance_id)[0]
             return jsonify(record), 201 if created else 200
