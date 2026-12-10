@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from flask import g, jsonify, request
+from workshop_email import payment_notice
 
 
 PAYMENT_METHODS = {"Cash", "Card", "Online Banking"}
@@ -133,7 +134,6 @@ def register_payments(app, connect):
             if cursor.rowcount == 0:
                 return {"error": "Only pending payments can be paid."}, 409
 
-            db.commit()
             cursor.execute("""
                 SELECT p.Payment_ID, p.Customer_ID, c.Cus_Name AS Customer_Name,
                        c.Phone AS Customer_Phone, p.Appointment_ID, a.date AS Appointment_Date,
@@ -145,6 +145,8 @@ def register_payments(app, connect):
                 WHERE p.Payment_ID = %s AND p.Customer_ID = %s
             """, (payment_id, customer_id))
             record = cursor.fetchone()
+            payment_notice(cursor, record, "Receipt", simulated=True)
+            db.commit()
             record["Appointment_Date"] = record["Appointment_Date"].isoformat()
             record["Payment_Date"] = record["Payment_Date"].isoformat()
             return jsonify(record)
@@ -218,6 +220,7 @@ def register_payments(app, connect):
             if cursor.fetchone() is None:
                 return {"error": "The selected appointment is not linked to the selected customer."}, 400
 
+            previous_status = None
             if payment_id is None:
                 cursor.execute("""
                     INSERT INTO PAYMENT
@@ -226,16 +229,17 @@ def register_payments(app, connect):
                 """, values)
                 payment_id = cursor.lastrowid
             else:
-                cursor.execute("SELECT Payment_ID FROM PAYMENT WHERE Payment_ID = %s FOR UPDATE", (payment_id,))
-                if cursor.fetchone() is None:
+                cursor.execute("SELECT Payment_Status FROM PAYMENT WHERE Payment_ID = %s FOR UPDATE", (payment_id,))
+                previous = cursor.fetchone()
+                if previous is None:
                     return {"error": "Payment not found."}, 404
+                previous_status = previous["Payment_Status"]
                 cursor.execute("""
                     UPDATE PAYMENT SET Customer_ID = %s, Appointment_ID = %s, Amount = %s,
                         Payment_Method = %s, Payment_Status = %s, Payment_Date = %s
                     WHERE Payment_ID = %s
                 """, (*values, payment_id))
 
-            db.commit()
             cursor.execute("""
                 SELECT p.Payment_ID, p.Customer_ID, c.Cus_Name AS Customer_Name,
                        c.Phone AS Customer_Phone, p.Appointment_ID, a.date AS Appointment_Date,
@@ -247,6 +251,11 @@ def register_payments(app, connect):
                 WHERE p.Payment_ID = %s
             """, (payment_id,))
             record = cursor.fetchone()
+            if request.method == "POST":
+                payment_notice(cursor, record, "Invoice")
+            if status == "Paid" and previous_status != "Paid":
+                payment_notice(cursor, record, "Receipt")
+            db.commit()
             record["Appointment_Date"] = record["Appointment_Date"].isoformat()
             record["Payment_Date"] = record["Payment_Date"].isoformat()
             return jsonify(record), 201 if request.method == "POST" else 200

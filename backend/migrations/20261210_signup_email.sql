@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS SIGNUP_EMAIL_CODE (
+    Address VARBINARY(100) PRIMARY KEY,
+    Code_Hash VARCHAR(255),
+    Requested_At DATETIME,
+    Attempts INT NOT NULL DEFAULT 0,
+    INDEX (Requested_At)
+) ENGINE=InnoDB;

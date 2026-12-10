@@ -83,6 +83,8 @@ class MemoryCursor:
                             if item["Payment_ID"] == payment_id
                             and item["Customer_ID"] == customer_id), None)
             self.result = {"Payment_ID": payment["Payment_ID"], "Payment_Status": payment["Payment_Status"]} if payment else None
+        elif compact.startswith("SELECT e.Verified_Address"):
+            self.result = None
         elif compact.startswith("SELECT p.Payment_ID"):
             rows = [self.joined(item) for item in self.store.payments]
             if "WHERE p.Payment_ID = %s" in compact:
@@ -99,6 +101,8 @@ class MemoryCursor:
         elif compact.startswith("SELECT appointment_id FROM WORKSHOP_APPOINTMENT"):
             appointment = self.store.appointments.get(params[0])
             self.result = {"appointment_id": appointment["appointment_id"]} if appointment and appointment["customer_id"] == params[1] else None
+        elif compact.startswith("SELECT Payment_Status FROM PAYMENT"):
+            self.result = next((item for item in self.store.payments if item["Payment_ID"] == params[0]), None)
         elif compact.startswith("SELECT Payment_ID FROM PAYMENT"):
             self.result = {"Payment_ID": params[0]} if any(item["Payment_ID"] == params[0] for item in self.store.payments) else None
         elif compact.startswith("INSERT INTO PAYMENT"):

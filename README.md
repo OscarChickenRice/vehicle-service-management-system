@@ -36,7 +36,7 @@ vehicle-service-management-system/
 
 ## Requirements
 
-- Python 3.10 or newer
+- Python 3.14 (the version range declared in `pyproject.toml`)
 - MySQL Server / MySQL Workbench
 - A terminal such as PowerShell
 
@@ -57,7 +57,7 @@ vehicle-service-management-system/
    ```
 
 4. In MySQL Workbench, open and execute `backend/schema.sql`.
-5. Copy `.env.example` to a new file named `.env` in the project root. Put your own MySQL password in `WORKSHOP_DB_PASSWORD`. **Do not upload `.env` to GitHub.**
+5. Copy `.env.example` to a new file named `.env` in the project root. Set `WORKSHOP_DB_USER` and `WORKSHOP_DB_PASSWORD` to an account that exists on this computer. The password may be blank only if that account has no password. The project-root `.env` is loaded consistently and takes precedence over inherited environment values; if `.env` is absent, process environment values are used. **Do not upload `.env` to GitHub.**
 6. Create the first workshop superadmin account. In a new terminal:
 
    ```powershell
@@ -66,6 +66,21 @@ vehicle-service-management-system/
    ```
 
    Enter a password when prompted. Use the username `superadmin` to sign in.
+
+### Recommended least-privilege MySQL account
+
+The sample keeps `root` for compatibility with existing local setups, but a dedicated account is safer. First run `backend/schema.sql` in Workbench using an administrator account. Then, in Workbench, create an account for the computer running Flask and grant only the database operations used by the app. For a backend connecting to its own computer at `127.0.0.1`, run this manually and replace the example password with a new local secret:
+
+```sql
+CREATE USER IF NOT EXISTS 'workshop_app'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-new-local-password';
+GRANT SELECT, INSERT, UPDATE, DELETE ON vehicle_workshop.* TO 'workshop_app'@'127.0.0.1';
+```
+
+Then set `WORKSHOP_DB_USER=workshop_app` and that account's password in the local `.env`. Do not use the example password. If MySQL reports an account-host mismatch, configure the account host to match the host shown by the local MySQL administrator; do not grant access from every host. The application never creates MySQL users or changes grants automatically. Run schema setup and migrations with an administrator account, not the app account.
+
+### MySQL error diagnostics
+
+The backend logs a short diagnostic and never logs the database password. Error 1045 points to rejected credentials or an account-host permission mismatch; 2003 points to an unreachable server; 1049 means the configured database is missing; and 1146 means a required table is missing. For a direct credential check, test the same TCP destination the backend uses from PowerShell or a terminal with `mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u <WORKSHOP_DB_USER> -p vehicle_workshop`; enter the password only at the prompt. A successful Workbench connection alone may use a different host or authentication path.
 
 ## Run the application
 
@@ -127,3 +142,18 @@ This is an integration build, not a claim that every planned assignment module i
 | Vehicle Service History | Customer portal shows completed maintenance and appointment history with service dates, parts and costs |
 
 Please test the app with your own MySQL database before presenting or deploying it. The backend and UI can be extended with the remaining assignment modules.
+
+## Automatic emails
+
+New customers verify their email directly on **Register as a Customer**. Select **Send Email Code**, enter the six-digit code, and select **Verify Email and Register**. Completing registration enables recovery and email notifications immediately. Existing accounts can still use **Home → Email Settings**. For an existing database, also apply `backend/migrations/20261210_signup_email.sql`.
+
+On existing databases, run `backend/migrations/20261210_account_recovery.sql` for login recovery. Customers and admins can choose **Forgot login ID or password?** on the sign-in screen to receive their username and a single-use, ten-minute reset code at their previously verified email. Superadmin accounts are excluded.
+
+1. Install the updated backend dependencies with `python -m pip install -r requirements.txt`.
+2. For an existing installation, select the workshop database in MySQL Workbench and run `backend/migrations/20261210_email.sql`. New installations get both email tables from `backend/schema.sql`.
+3. On the Flask server, copy the six `WORKSHOP_SMTP_*` settings from `.env.example` into your local `.env`. Enter your provider's SMTP host, sending address, username and SMTP password or app password. Use `starttls` with port 587 or `ssl` with port 465 as directed by your provider. Restart Flask.
+4. In the Flet app, sign in and open **Home → Email Settings**. Enter your address, request the code, then enter it within ten minutes. Each account verifies its own delivery address, including accounts with an existing customer profile email.
+
+Verified accounts receive a notice after a password change or administrator password reset. Customers receive an invoice PDF when staff create a payment record and a receipt PDF when the payment is first marked **Paid**. Receipts for the customer payment demo explicitly identify the payment as simulated. Email notifications apply to new events after setup and verification.
+
+Flask starts the delivery worker on its first authorized or public request. Keep the backend running for delivery and retries. A failed SMTP delivery stays in `WORKSHOP_EMAIL_QUEUE` with a scheduled retry. Credentials belong only in the server environment or its local `.env`.

@@ -17,10 +17,12 @@ def text(data, key, label, limit, pattern=None, optional=False):
 
 
 def customer_values(data):
+    if not str(data.get("Email") or "").strip():
+        raise ValueError("Email address is required.")
     return (
         text(data, "Cus_Name", "Name", 100, r"[^\W\d_]+(?:[ '\u2019-][^\W\d_]+)*"),
         text(data, "Phone", "Phone number", 15, r"\+?[0-9]+(?:[ -][0-9]+)*"),
-        text(data, "Email", "Email address", 100, r"[^\s@]+@[^\s@]+\.[^\s@]+", optional=True),
+        text(data, "Email", "Email address", 100, r"[^\s@]+@[^\s@]+\.[^\s@]+"),
         text(data, "Street_Address", "Street address", 255),
         text(data, "Zip_Code", "Postcode", 5, r"[0-9]{5}"),
     )
@@ -33,9 +35,10 @@ def vehicle_values(data):
     owner = str(data.get("Customer_ID", ""))
     if not re.fullmatch(r"[0-9]{1,10}", owner) or not 0 < int(owner) <= 4294967295:
         raise ValueError("Select a customer as the vehicle owner.")
+    vin = text(data, "VIN", "17-character VIN", 17, r"[A-HJ-NPR-Z0-9]{17}", optional=True)
     return (
         text(data, "License_Plate", "Registration plate", 15, r"[A-Za-z0-9]+").upper(),
-        text(data, "VIN", "17-character VIN", 17, r"[A-HJ-NPR-Z0-9]{17}").upper(),
+        vin.upper() if vin is not None else None,
         text(data, "Make", "Vehicle Brand", 50),
         text(data, "Model", "Model", 50),
         int(year),

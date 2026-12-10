@@ -1,11 +1,16 @@
 import hashlib
 import re
 import secrets
+import smtplib
 
 import click
+from mysql.connector import IntegrityError
 from flask import g, jsonify, request
 from validation import customer_values
 from werkzeug.security import check_password_hash, generate_password_hash
+from workshop_email import password_notice
+from recovery import register_recovery
+import workshop_email
 
 
 def password_hash(password):
@@ -25,6 +30,7 @@ def token_hash(token):
 
 
 def register_auth(app, connect):
+    register_recovery(app, connect, password_hash)
     @app.cli.command("create-superadmin")
     @click.password_option()
     def create_superadmin(password):
@@ -46,6 +52,37 @@ def register_auth(app, connect):
             db.commit()
         click.echo("Superadmin created.")
 
+    @app.post("/api/register/email-code")
+    def signup_email_code():
+        data = request.get_json(silent=True)
+        address = data.get("email") if isinstance(data, dict) else None
+        if not isinstance(address, str) or len(address) > 100 or not re.fullmatch(
+                r"[A-Za-z0-9_+.%'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", address):
+            return {"error": "Enter a valid email address."}, 400
+        if not workshop_email.configured():
+            return {"error": "Workshop email delivery is unavailable."}, 503
+        with connect() as db, db.cursor(buffered=True) as cursor:
+            cursor.execute("SELECT Customer_ID FROM CUSTOMER WHERE Email=%s", (address,))
+            if cursor.fetchone():
+                return {"error": "This email already has a customer profile. Sign in or contact the workshop."}, 409
+            cursor.execute("DELETE FROM SIGNUP_EMAIL_CODE WHERE Requested_At < UTC_TIMESTAMP() - INTERVAL 1 DAY")
+            cursor.execute("""INSERT INTO SIGNUP_EMAIL_CODE (Address) VALUES (%s)
+                ON DUPLICATE KEY UPDATE Address=Address""", (address,))
+            cursor.execute("""SELECT Requested_At > UTC_TIMESTAMP() - INTERVAL 1 MINUTE
+                FROM SIGNUP_EMAIL_CODE WHERE Address=%s FOR UPDATE""", (address,))
+            if cursor.fetchone()[0]:
+                return {"error": "Wait one minute before requesting another code."}, 429
+            code = f"{secrets.randbelow(1000000):06d}"
+            cursor.execute("""UPDATE SIGNUP_EMAIL_CODE SET Code_Hash=%s, Requested_At=UTC_TIMESTAMP(),
+                Attempts=0 WHERE Address=%s""", (generate_password_hash(code), address))
+            try:
+                workshop_email.deliver(address, "Verify your workshop registration",
+                    f"Your registration code is {code}. Enter it in the registration form within 10 minutes.")
+            except (OSError, ValueError, smtplib.SMTPException):
+                return {"error": "Could not send the registration code. Please try again."}, 503
+            db.commit()
+        return "", 204
+
     @app.post("/api/register")
     def register_customer():
         data = request.get_json(silent=True)
@@ -60,17 +97,45 @@ def register_auth(app, connect):
         except ValueError as error:
             return {"error": str(error)}, 400
 
-        with connect() as db, db.cursor() as cursor:
-            cursor.execute("""
-                INSERT INTO CUSTOMER (Cus_Name, Phone, Email, Street_Address, Zip_Code)
-                VALUES (%s, %s, %s, %s, %s)
-            """, profile)
-            cursor.execute("""
-                INSERT INTO WORKSHOP_ACCOUNT (Username, Password_Hash, Role, Customer_ID)
-                VALUES (%s, %s, 'customer', %s)
-            """, (username, hashed, cursor.lastrowid))
+        address = profile[2]
+        code = data.get("email_code")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            return {"error": "Enter the six-digit registration code sent to your email."}, 400
+        with connect() as db, db.cursor(buffered=True) as cursor:
+            cursor.execute("""SELECT Code_Hash FROM SIGNUP_EMAIL_CODE WHERE Address=%s AND Attempts < 5
+                AND Requested_At > UTC_TIMESTAMP() - INTERVAL 10 MINUTE FOR UPDATE""", (address,))
+            challenge = cursor.fetchone()
+            if not challenge:
+                return {"error": "Request a new registration code for this email."}, 400
+            if not check_password_hash(challenge[0], code):
+                cursor.execute("UPDATE SIGNUP_EMAIL_CODE SET Attempts=Attempts+1 WHERE Address=%s", (address,))
+                db.commit()
+                return {"error": "Incorrect registration code."}, 400
+            try:
+                cursor.execute("""
+                    INSERT INTO CUSTOMER (Cus_Name, Phone, Email, Street_Address, Zip_Code)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, profile)
+                customer_id = cursor.lastrowid
+            except IntegrityError as error:
+                if error.errno != 1062:
+                    raise
+                return {"error": "This email address is already on a customer profile. Use another email address."}, 409
+            try:
+                cursor.execute("""
+                    INSERT INTO WORKSHOP_ACCOUNT (Username, Password_Hash, Role, Customer_ID)
+                    VALUES (%s, %s, 'customer', %s)
+                """, (username, hashed, customer_id))
+            except IntegrityError as error:
+                if error.errno != 1062:
+                    raise
+                db.rollback()
+                return {"error": "This username is already in use. Choose another username or sign in."}, 409
+            cursor.execute("INSERT INTO ACCOUNT_EMAIL (Account_ID, Verified_Address) VALUES (%s,%s)",
+                           (cursor.lastrowid, address))
+            cursor.execute("DELETE FROM SIGNUP_EMAIL_CODE WHERE Address=%s", (address,))
             db.commit()
-        return {"message": "Customer account created. You can now sign in."}, 201
+        return {"message": "Email verified and customer account created. You can now sign in."}, 201
 
     @app.post("/api/login")
     def login():
@@ -100,7 +165,9 @@ def register_auth(app, connect):
 
     @app.before_request
     def authorize():
-        if not request.path.startswith("/api/") or request.endpoint in {"login", "register_customer"}:
+        if not request.path.startswith("/api/") or request.endpoint in {
+            "login", "register_customer", "signup_email_code", "request_recovery", "reset_forgotten_password",
+        }:
             return
         signature = request.headers.get("Authorization", "")
         match = re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})", signature)
@@ -154,6 +221,7 @@ def register_auth(app, connect):
                 (hashed, account_id),
             )
             cursor.execute("DELETE FROM WORKSHOP_SESSION WHERE Account_ID = %s", (account_id,))
+            password_notice(cursor, account_id)
             db.commit()
         return "", 204
 
@@ -211,6 +279,8 @@ def register_auth(app, connect):
                 """, (active, hashed, account_id))
                 if not active or hashed:
                     cursor.execute("DELETE FROM WORKSHOP_SESSION WHERE Account_ID = %s", (account_id,))
+                if hashed:
+                    password_notice(cursor, account_id)
                 db.commit()
                 return "", 204
             except ValueError as error:

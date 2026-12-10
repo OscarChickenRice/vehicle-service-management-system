@@ -109,6 +109,8 @@ class CustomerVehicleTests(unittest.TestCase):
             "Color": "Black", "Customer_ID": "1",
         }
         self.assertEqual(vehicle_values(data)[0], "ABC1234")
+        self.assertIsNone(vehicle_values({**data, "VIN": ""})[1])
+        self.assertIsNone(vehicle_values({**data, "VIN": None})[1])
         for invalid in ("1HGCM82633A00435I", "1HGCM82633A00435O", "1HGCM82633A00435Q"):
             with self.subTest(vin=invalid), self.assertRaises(ValueError):
                 vehicle_values({**data, "VIN": invalid})

@@ -1,18 +1,16 @@
-import os
-from pathlib import Path
-
-from dotenv import load_dotenv
-
-# Load the project-root .env file regardless of the current working directory.
-load_dotenv(Path(__file__).resolve().parents[1] / '.env')
-
 from flask import Flask, g, jsonify, request
 import mysql.connector
 
 from appointments import register_appointments
 from auth import register_auth
+from db_config import (
+    DatabaseConfigurationError,
+    connect_database,
+    get_database_settings,
+)
 from payments import register_payments
 from maintenance import register_maintenance
+from workshop_email import register_email
 from validation import customer_values, vehicle_values, spare_part_values
 
 app = Flask(__name__)
@@ -39,18 +37,11 @@ RESOURCES = {
 
 
 def connect():
-    return mysql.connector.connect(
-        host=os.getenv("WORKSHOP_DB_HOST", "127.0.0.1"),
-        port=int(os.getenv("WORKSHOP_DB_PORT", "3306")),
-        user=os.getenv("WORKSHOP_DB_USER", "root"),
-        password=os.getenv("WORKSHOP_DB_PASSWORD", ""),
-        database=os.getenv("WORKSHOP_DB_NAME", "vehicle_workshop"),
-        connection_timeout=5,
-        use_pure=True,
-    )
+    return connect_database()
 
 
 register_auth(app, connect)
+register_email(app, connect)
 register_appointments(app, connect)
 register_payments(app, connect)
 register_maintenance(app, connect)
@@ -64,8 +55,37 @@ def database_error(error):
         return {"error": "This record still has linked records. Remove or reassign them first."}, 409
     if error.errno == 1452:
         return {"error": "The selected customer profile no longer exists."}, 409
+    if error.errno == 1045:
+        try:
+            target = get_database_settings().safe_description()
+        except DatabaseConfigurationError:
+            target = "database settings are incomplete"
+        app.logger.error(
+            "MySQL authentication denied (1045); %s. Check the configured credentials "
+            "and the MySQL account's matching host permissions.",
+            target,
+        )
+        return {
+            "error": "MySQL access denied (1045). Check WORKSHOP_DB_USER, WORKSHOP_DB_PASSWORD, "
+                     "and the MySQL account's host permissions. The password is not logged."
+        }, 503
+    if error.errno == 2003:
+        app.logger.error("Cannot reach MySQL server (2003); check host, port, and server status.")
+        return {"error": "Cannot reach the MySQL server. Check WORKSHOP_DB_HOST and WORKSHOP_DB_PORT."}, 503
+    if error.errno == 1049:
+        app.logger.error("Configured MySQL database does not exist (1049).")
+        return {"error": "The configured MySQL database does not exist. Check WORKSHOP_DB_NAME."}, 503
+    if error.errno == 1146:
+        app.logger.error("A required MySQL table is missing (1146); review schema and migrations.")
+        return {"error": "A required MySQL table is missing. Review the schema and documented migrations."}, 503
     app.logger.error("MySQL operation failed (error %s)", error.errno)
     return {"error": "Unable to complete the database operation. Check the MySQL setup."}, 503
+
+
+@app.errorhandler(DatabaseConfigurationError)
+def database_configuration_error(error):
+    app.logger.error("MySQL configuration problem: %s", error)
+    return {"error": str(error)}, 503
 
 
 @app.route("/api/<resource>", methods=["GET", "POST"])

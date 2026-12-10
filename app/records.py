@@ -7,6 +7,8 @@ from dotenv import load_dotenv
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from detail_card import detail_sections, vehicle_detail_sections
+
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -28,11 +30,11 @@ def get_api_base_url():
 
 FORMS = {
     "customers": ("Customer", "Customer_ID", {
-        "Cus_Name": "Full name", "Phone": "Phone", "Email": "Email (optional)",
+        "Cus_Name": "Full name", "Phone": "Phone", "Email": "Email (required)",
         "Street_Address": "Street address", "Zip_Code": "Postcode",
     }),
     "vehicles": ("Vehicle", "Vehicle_ID", {
-        "License_Plate": "Registration plate", "VIN": "VIN", "Make": "Vehicle Brand",
+        "License_Plate": "Registration plate", "VIN": "VIN (optional)", "Make": "Vehicle Brand",
         "Model": "Model", "Year": "Year", "Color": "Colour (optional)",
     }),
 }
@@ -112,20 +114,33 @@ def record_controls(page, resource, heading, surface, glass_button, render, api,
             return controls
         if not rows:
             controls.append(surface(ft.Text(f"No {resource} registered yet.", color="#A9B0B4")))
-        title_key = "Cus_Name" if resource == "customers" else "License_Plate"
         for row in rows:
-            details = [
-                ft.Text(f"{caption.replace(' (optional)', '')} · {row[field]}", color="#A9B0B4")
-                for field, caption in labels.items() if field != title_key and row.get(field)
-            ]
+            edit_button = ft.TextButton("Edit", icon=ft.Icons.EDIT, on_click=lambda _, item=row: show_form(item))
             if resource == "vehicles":
-                owner_id = row["Customer_ID"]
-                details.append(ft.Text(f"Owner · {owners.get(owner_id, owner_id)}", color="#A9B0B4"))
-            controls.append(surface(ft.Column([
-                ft.Text(row[title_key], size=18, weight=ft.FontWeight.BOLD),
-                *details,
-                ft.TextButton("Edit", icon=ft.Icons.EDIT, on_click=lambda _, item=row: show_form(item)),
-            ], spacing=7)))
+                owner_name = owners.get(row["Customer_ID"], f"#{row['Customer_ID']}")
+                sections = vehicle_detail_sections(row, owner_name=owner_name)
+                controls.append(surface(detail_sections(sections, footer=edit_button)))
+            else:
+                sections = [
+                    (
+                        "Customer Profile",
+                        "#84CC16",
+                        [
+                            ("Name", row.get("Cus_Name"), "#4ADE80"),
+                            ("Phone", row.get("Phone"), "#60A5FA"),
+                        ],
+                    ),
+                    (
+                        "Contact & Address",
+                        "#2DD4BF",
+                        [
+                            ("Email", row.get("Email"), "#F3F4F6"),
+                            ("Address", row.get("Street_Address"), "#F3F4F6"),
+                            ("Postcode", row.get("Zip_Code"), "#F59E0B"),
+                        ],
+                    ),
+                ]
+                controls.append(surface(detail_sections(sections, footer=edit_button)))
         return controls
 
     existing = record is not None
