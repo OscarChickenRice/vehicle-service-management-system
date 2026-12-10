@@ -2,7 +2,399 @@
 
 A team project for an independent vehicle workshop. The current combined version uses **Flet** for the app interface, **Flask** for the REST API, and **MySQL** for persistent storage.
 
-## Included in this combined version
+## Included in this combined version# VEHICLE SERVICE & MAINTENANCE MANAGEMENT SYSTEM
+
+## 1. PROJECT OVERVIEW
+
+The Vehicle Service & Maintenance Management System is a software application designed to help vehicle workshops manage customer information, vehicle records, service appointments, maintenance activities, spare parts inventory, and payment records.
+
+The system uses a Flet frontend, Flask backend, and MySQL database.
+
+The application supports desktop and Android platforms.
+
+## 2. SYSTEM FEATURES
+
+### Customer Management
+- Customer registration and login.
+- Manage customer profile information.
+- View registered vehicles.
+
+### Vehicle Management
+- Register and manage vehicle information.
+- Associate vehicles with customer accounts.
+- Retrieve vehicle service history.
+
+### Service Appointment Management
+- Create service appointments.
+- Manage appointment status.
+- View upcoming and completed appointments.
+- Cancel eligible appointments.
+
+### Maintenance Management
+- Record vehicle maintenance activities.
+- Manage maintenance records.
+- Calculate maintenance costs.
+- View maintenance history.
+
+### Spare Parts Inventory Management
+- Add, edit, delete, and search spare parts.
+- Manage stock quantities.
+- Set minimum stock levels.
+- Track unit prices.
+- Low stock alerts.
+
+### Payment Management
+- Create and manage payment records.
+- Search payment information.
+- View customer payment history.
+- Simulated customer payment functionality.
+
+Note: The simulated payment feature does not process real financial transactions.
+
+## 3. TECHNOLOGIES USED
+
+| Technology | Purpose |
+| Python | Main programming language |
+| Flet | Frontend application |
+| Flask | Backend API |
+| MySQL Server | Database management |
+| MySQL Workbench | Database administration |
+| Git & GitHub | Version control |
+
+## 4. SYSTEM REQUIREMENTS
+
+Before running the project, ensure the following software is available:
+
+- Windows 10 or Windows 11.
+- Python 3.14.
+- MySQL Server 8.0 or a compatible supported MySQL Server version.
+- MySQL Workbench (recommended).
+- Visual Studio Code (recommended).
+- Git (optional, for cloning the repository).
+
+IMPORTANT:
+
+MySQL Server is required to run the backend because the application stores its data in a MySQL database.
+
+MySQL Workbench is a database management tool. Installing Workbench alone does not install MySQL Server.
+
+If MySQL Server is not installed on your computer, install it before continuing.
+
+## 5. DOWNLOAD AND INSTALL MYSQL
+
+If MySQL Server is not installed:
+
+1. Visit the official MySQL website:
+   https://dev.mysql.com/downloads/installer/
+
+2. Download MySQL Installer for Windows.
+
+3. Run the installer.
+
+4. Select a setup type that includes:
+   - MySQL Server
+   - MySQL Workbench
+
+5. Follow the installation wizard.
+
+6. Configure MySQL Server.
+
+7. Set your own MySQL root password during installation.
+
+8. Complete the installation and ensure the MySQL service is running.
+
+IMPORTANT:
+
+Each developer should use their own MySQL password. Do not use or share another developer's personal database password.
+
+## 6. CLONE OR DOWNLOAD THE PROJECT
+
+Clone the repository:
+
+    git clone https://github.com/OscarChickenRice/vehicle-service-management-system.git
+
+Open the project folder in Visual Studio Code.
+
+If downloading the ZIP file:
+
+1. Download the repository ZIP from GitHub.
+2. Extract the ZIP file.
+3. Open the extracted project folder in Visual Studio Code.
+
+Ensure that the project root contains:
+
+    app/
+    backend/
+    tests/
+    requirements.txt
+    pyproject.toml
+    .gitignore
+
+## 7. INSTALL PYTHON DEPENDENCIES
+
+Open the VS Code terminal inside the project root directory.
+
+Check Python:
+
+    py --version
+
+Install project dependencies:
+
+    py -m pip install -r requirements.txt
+
+Wait until the installation is completed.
+
+## 8. DATABASE SETUP
+
+The project uses the following database:
+
+    vehicle_workshop
+
+### Step 1: Open MySQL Workbench
+
+Open MySQL Workbench and connect to your local MySQL Server using your own credentials.
+
+### Step 2: Create the Database
+
+Execute:
+
+    CREATE DATABASE vehicle_workshop;
+
+### Step 3: Import the Database Schema
+
+Open the following SQL file:
+
+    backend/schema.sql
+
+Execute the SQL script in MySQL Workbench.
+
+### Step 4: Apply Database Migrations
+
+Check the SQL migration files located in:
+
+    backend/migrations/
+
+Apply the required migrations in the correct order according to the project version and database setup instructions.
+
+Do not blindly execute migrations that have already been applied.
+
+### Step 5: Verify the Database
+
+Ensure that the required tables have been created successfully before starting the backend.
+
+## 9. CONFIGURE ENVIRONMENT VARIABLES
+
+The backend requires database credentials to connect to MySQL.
+
+Create a file named:
+
+    .env
+
+Place it in the project root directory.
+
+Add the following configuration:
+
+    WORKSHOP_DB_HOST=127.0.0.1
+    WORKSHOP_DB_PORT=3306
+    WORKSHOP_DB_USER=root
+    WORKSHOP_DB_PASSWORD=YOUR_OWN_MYSQL_PASSWORD
+    WORKSHOP_DB_NAME=vehicle_workshop
+
+Replace YOUR_OWN_MYSQL_PASSWORD with your own MySQL root password.
+
+IMPORTANT:
+
+- Every developer must configure their own .env file.
+- The .env file is not included in the GitHub repository.
+- Never upload personal database passwords to GitHub.
+- The .env.example file can be used as a configuration template.
+
+## 10. START THE FLASK BACKEND
+
+Make sure MySQL Server is running.
+
+Open the project root directory in VS Code Terminal.
+
+Start the Flask backend:
+
+    py backend/server.py
+
+The backend should be available at:
+
+    http://127.0.0.1:5000
+
+Keep the terminal running while using the application.
+
+If the backend cannot connect to MySQL, check:
+
+- MySQL Server service status.
+- MySQL username and password.
+- Database name.
+- Port number.
+- Database schema and migrations.
+- .env configuration.
+
+## 11. RUN THE DESKTOP APPLICATION
+
+Open another VS Code terminal.
+
+Run the Flet application using the project's configured entry point.
+
+For example, if the configured entry point is app/main.py:
+
+    flet run app/main.py
+
+If Windows does not recognize the flet command, locate the Flet executable installed in your Python Scripts directory and run it directly.
+
+The Flask backend must remain running while using the application.
+
+## 12. ANDROID APK SETUP
+
+The project supports Android APK builds through Flet.
+
+Before building:
+
+1. Ensure that the required Flet and Flutter build dependencies are installed.
+2. Enable Windows Developer Mode if required for symbolic links.
+3. Open the project root directory in VS Code Terminal.
+
+Build the APK:
+
+    flet build apk
+
+If Windows cannot recognize the flet command, use the full path to flet.exe.
+
+The generated APK is normally located under:
+
+    build/apk/
+
+### Android Backend Configuration
+
+The Android application communicates with the Flask backend through an HTTP API.
+
+When using an Android device:
+
+1. Connect the phone and backend computer to the same Wi-Fi network.
+2. Start the MySQL Server on the backend computer.
+3. Start the Flask backend.
+4. Find the computer's local IPv4 address.
+5. Open Backend Settings in the Android application.
+6. Enter the backend URL.
+
+Example:
+
+    http://192.168.1.100:5000/api
+
+Replace the example IP address with the actual IPv4 address of the computer running Flask.
+
+Make sure Windows Firewall allows the Flask application to accept connections on port 5000.
+
+IMPORTANT:
+
+The Android application does not connect directly to MySQL. It communicates with the Flask backend.
+
+If the backend computer is switched off, the application cannot access the database.
+
+## 13. TROUBLESHOOTING
+
+### Problem 1: Cannot reach MySQL Server
+
+Possible causes:
+- MySQL Server is not installed.
+- MySQL Server service is stopped.
+- Incorrect database credentials.
+- Incorrect database port.
+- MySQL Server is not configured correctly.
+
+Solutions:
+- Install MySQL Server.
+- Start the MySQL service.
+- Check the .env configuration.
+- Verify the connection using MySQL Workbench.
+
+### Problem 2: Required MySQL Table Is Missing
+
+Possible causes:
+- Database schema has not been imported.
+- Required migrations have not been applied.
+- The backend is connected to the wrong database.
+
+Solutions:
+- Check the vehicle_workshop database.
+- Execute the required schema.
+- Apply the required migrations.
+
+### Problem 3: Could Not Reach the Flask API
+
+Possible causes:
+- Flask backend is not running.
+- Incorrect Backend API URL.
+- Firewall is blocking the connection.
+- Android device and backend computer are on different networks.
+
+Solutions:
+- Start the Flask backend.
+- Check the backend IP address.
+- Verify the API URL in Backend Settings.
+- Check Windows Firewall settings.
+
+### Problem 4: Flet Command Not Recognized
+
+Possible solution:
+
+Use the full path to the Flet executable.
+
+Example:
+
+    & "C:\Users\YOUR_USERNAME\AppData\Local\Programs\Python\Python314\Scripts\flet.exe" build apk
+
+Replace YOUR_USERNAME with your Windows username.
+
+## 14. SECURITY NOTES
+
+- Never upload .env to GitHub.
+- Never share personal database passwords.
+- Use secure passwords for database accounts.
+- Do not expose MySQL port 3306 publicly.
+- Only allow trusted users to access the backend.
+- Keep the backend and database software updated.
+
+## 15. PROJECT ARCHITECTURE
+
+The application follows a three-tier architecture:
+
+Presentation Layer:
+Flet frontend application.
+
+Application Layer:
+Flask backend and REST API.
+
+Data Layer:
+MySQL database.
+
+Application communication:
+
+Flet Application
+       |
+       v
+Flask Backend API
+       |
+       v
+MySQL Database
+
+## 16. PROJECT REPOSITORY
+
+GitHub Repository:
+
+https://github.com/OscarChickenRice/vehicle-service-management-system
+
+Development Branch:
+
+android-migration
+
+---
+
+END OF README
 
 - Customer registration, login, logout and password change
 - Customer and vehicle CRUD through the Flask API
