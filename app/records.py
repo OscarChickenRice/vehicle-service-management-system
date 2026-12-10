@@ -6,8 +6,25 @@ from dotenv import load_dotenv
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-API = os.getenv("WORKSHOP_API_URL", "http://127.0.0.1:5000/api").rstrip("/")
+
+DEFAULT_API = os.getenv(
+    "WORKSHOP_API_URL",
+    "http://127.0.0.1:5000/api"
+).rstrip("/")
+
+API = DEFAULT_API
+
+
+def set_api_base_url(url):
+    global API
+    API = url.strip().rstrip("/")
+
+
+def get_api_base_url():
+    return API
+
 FORMS = {
     "customers": ("Customer", "Customer_ID", {
         "Cus_Name": "Full name", "Phone": "Phone", "Email": "Email (optional)",

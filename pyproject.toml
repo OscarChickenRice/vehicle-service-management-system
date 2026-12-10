@@ -1,0 +1,19 @@
+[project]
+name = "vehicle-service-management-system"
+version = "1.0.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "flet==0.86.5",
+    "python-dotenv>=1.0.0",
+]
+
+[tool.flet]
+org = "com.vehicleworkshop"
+product = "Vehicle Service Management System"
+description = "Vehicle Service Management Application"
+
+[tool.flet.app]
+path = "app"
+
+[tool.flet.flutter.pubspec.dependency_overrides]
+jni = "^1.2.0"

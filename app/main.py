@@ -5,8 +5,13 @@ from datetime import datetime
 from accounts import account_controls
 from payment_ui import payment_controls
 from maintenance_ui import maintenance_controls
-from records import FORMS, call_api, record_controls
-
+from records import (
+    FORMS,
+    call_api,
+    record_controls,
+    set_api_base_url,
+    get_api_base_url,
+)
 # Inventory is loaded from MySQL through the Flask API after staff sign in.
 parts = []
 
@@ -38,10 +43,21 @@ def check_stock(quantity, minimum):
     return "LOW STOCK" if quantity < minimum else "IN STOCK"
 
 
-def main(page: ft.Page):
+async def main(page: ft.Page):
+    prefs = ft.SharedPreferences()
+
+    saved_api = await prefs.get("vehicle_service.api_url")
+
+    if saved_api:
+        set_api_base_url(saved_api)
+
     page.title = "Vehicle Service Management System"
-    page.window.width = 500
-    page.window.height = 700
+
+
+    if not page.platform.is_mobile():
+        page.window.width = 500
+        page.window.height = 700
+
     page.padding = 0
     page.bgcolor = "#101315"
     page.theme_mode = ft.ThemeMode.DARK
@@ -66,6 +82,54 @@ def main(page: ft.Page):
             for row in rows
         ]
         return parts
+
+    def backend_settings_controls():
+        api_input = ft.TextField(
+            label="Backend API URL",
+            hint_text="http://192.168.1.100:5000/api",
+            value=get_api_base_url(),
+            keyboard_type=ft.KeyboardType.URL,
+        )
+
+        notice = ft.Text(color="#D79383")
+
+        async def save_settings(e):
+            url = (api_input.value or "").strip().rstrip("/")
+
+            if not url.startswith(("http://", "https://")):
+                notice.value = "Enter a valid HTTP or HTTPS URL."
+                page.update()
+                return
+
+            if not url.endswith("/api"):
+                url += "/api"
+
+            set_api_base_url(url)
+            await prefs.set("vehicle_service.api_url", url)
+
+            notice.value = "Backend URL saved successfully."
+            page.update()
+
+        return [
+            heading("Backend Settings"),
+            surface(ft.Column([
+                ft.Text(
+                    "Configure the Flask server running on your PC.",
+                    color="#A9B0B4",
+                ),
+                api_input,
+                notice,
+                glass_button(
+                    "Save Backend URL",
+                    ft.Icons.SAVE,
+                    save_settings,
+                ),
+                ft.TextButton(
+                    "Back to Sign In",
+                    on_click=lambda _: show_view("login"),
+                ),
+            ], spacing=12)),
+        ]
 
     def login_controls(message=""):
         username = ft.TextField(label="Username", autofocus=True)
@@ -99,6 +163,10 @@ def main(page: ft.Page):
                     ft.Text("Sign In", size=22, weight=ft.FontWeight.BOLD),
                     username, password, notice, glass_button("Sign In", ft.Icons.LOGIN, sign_in),
                     ft.TextButton("Register as a Customer", on_click=lambda _: render(registration_controls())),
+                    ft.TextButton(
+                        "Backend Settings",
+                        on_click=lambda _: show_view("settings"),
+                    ),
                 ], spacing=12))]
 
     def registration_controls():
@@ -705,10 +773,16 @@ def main(page: ft.Page):
 
     def show_view(view):
         nonlocal active_view, appointments
+        if view == "settings":
+            active_view = "settings"
+            render(backend_settings_controls())
+            return
+
         if session is None:
             active_view = "login"
             render(login_controls())
             return
+        
         if view == "change_password":
             active_view = view
             render(change_password_controls())
