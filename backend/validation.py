@@ -35,7 +35,7 @@ def vehicle_values(data):
         raise ValueError("Select a customer as the vehicle owner.")
     return (
         text(data, "License_Plate", "Registration plate", 15, r"[A-Za-z0-9]+").upper(),
-        text(data, "VIN", "17-character VIN", 17, r"[A-Za-z0-9]{17}").upper(),
+        text(data, "VIN", "17-character VIN", 17, r"[A-HJ-NPR-Z0-9]{17}").upper(),
         text(data, "Make", "Vehicle Brand", 50),
         text(data, "Model", "Model", 50),
         int(year),

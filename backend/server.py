@@ -104,10 +104,29 @@ def records(resource, record_id=None):
 
     with connect() as connection, connection.cursor(dictionary=True, buffered=True) as cursor:
         if request.method == "GET" and record_id is None:
+            query = (request.args.get("q") or "").strip()
+            searchable = {
+                "customers": ("Cus_Name", "Phone", "Email", "Street_Address", "Zip_Code"),
+                "vehicles": ("License_Plate", "VIN", "Make", "Model", "Year", "Color", "Customer_ID"),
+            }.get(resource, ())
+            quote = chr(96)
+            where = " OR ".join(
+                f"CAST({quote + column + quote if column == 'Year' else column} AS CHAR) LIKE %s"
+                for column in searchable
+            )
+            search_params = tuple([f"%{query}%"] * len(searchable)) if query else ()
+
             if customer:
+                sql = "SELECT * FROM VEHICLE WHERE Customer_ID = %s"
+                params = [g.account["Customer_ID"]]
+                if query:
+                    sql += f" AND ({where})"
+                    params.extend(search_params)
+                cursor.execute(sql + " ORDER BY Vehicle_ID DESC", tuple(params))
+            elif query and searchable:
                 cursor.execute(
-                    "SELECT * FROM VEHICLE WHERE Customer_ID = %s ORDER BY Vehicle_ID DESC",
-                    (g.account["Customer_ID"],),
+                    f"SELECT * FROM {table} WHERE ({where}) ORDER BY {key} DESC",
+                    search_params,
                 )
             else:
                 cursor.execute(f"SELECT * FROM {table} ORDER BY {key} DESC")

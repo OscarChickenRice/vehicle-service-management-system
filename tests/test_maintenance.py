@@ -75,6 +75,11 @@ class MemoryCursor:
         vehicle = self.store.vehicles[record["Vehicle_ID"]]
         customer = self.store.customers[vehicle["Customer_ID"]]
         appointment = self.store.appointments.get(record["Appointment_ID"])
+        if appointment and (
+            appointment["customer_id"] != vehicle["Customer_ID"]
+            or appointment["plate"] != vehicle["License_Plate"]
+        ):
+            appointment = None
         return {
             **record,
             "License_Plate": vehicle["License_Plate"],
@@ -124,6 +129,17 @@ class MemoryCursor:
             self.result = {"Vehicle_ID": params[0]} if params[0] in self.store.vehicles else None
         elif compact.startswith("SELECT appointment_id FROM WORKSHOP_APPOINTMENT"):
             self.result = {"appointment_id": params[0]} if params[0] in self.store.appointments else None
+        elif compact.startswith("SELECT a.appointment_id FROM WORKSHOP_APPOINTMENT a JOIN VEHICLE v"):
+            appointment_id, vehicle_id = params
+            appointment = self.store.appointments.get(appointment_id)
+            vehicle = self.store.vehicles.get(vehicle_id)
+            self.result = (
+                {"appointment_id": appointment_id}
+                if appointment and vehicle
+                and appointment["plate"] == vehicle["License_Plate"]
+                and appointment["customer_id"] == vehicle["Customer_ID"]
+                else None
+            )
         elif compact.startswith("SELECT Maintenance_ID FROM MAINTENANCE_RECORD WHERE Appointment_ID = %s"):
             self.result = next(
                 ({"Maintenance_ID": r["Maintenance_ID"]} for r in self.store.records if r["Appointment_ID"] == params[0]),
@@ -135,7 +151,8 @@ class MemoryCursor:
                 None,
             )
         elif compact.startswith("INSERT INTO MAINTENANCE_RECORD"):
-            (appt_id, veh_id, mech, mileage, details, labor, parts_cost, total, status, sdate, ndate) = params
+            (appt_id, veh_id, mech, mileage, details, labor, service_charge,
+             parts_cost, total, status, sdate, ndate) = params
             self.lastrowid = self.store.next_id
             self.store.next_id += 1
             self.store.records.append({
@@ -146,6 +163,7 @@ class MemoryCursor:
                 "Mileage": mileage,
                 "Service_Details": details,
                 "Labor_Cost": labor,
+                "Service_Charge": service_charge,
                 "Parts_Cost": parts_cost,
                 "Total_Cost": total,
                 "Status": status,
@@ -153,20 +171,21 @@ class MemoryCursor:
                 "Next_Service_Date": ndate,
             })
         elif compact.startswith("UPDATE MAINTENANCE_RECORD SET Appointment_ID = %s"):
-            (appt_id, veh_id, mech, mileage, details, labor, status, sdate, ndate, mid) = params
+            (appt_id, veh_id, mech, mileage, details, labor, service_charge,
+             status, sdate, ndate, mid) = params
             row = next(r for r in self.store.records if r["Maintenance_ID"] == mid)
             row.update(
                 Appointment_ID=appt_id, Vehicle_ID=veh_id, Mechanic_Name=mech,
                 Mileage=mileage, Service_Details=details, Labor_Cost=labor,
-                Status=status, Service_Date=sdate, Next_Service_Date=ndate,
+                Service_Charge=service_charge, Status=status, Service_Date=sdate, Next_Service_Date=ndate,
             )
         elif compact.startswith("SELECT COALESCE(SUM(Quantity_Used * Unit_Price), 0) AS parts_cost"):
             mid = params[0]
             total = sum(Decimal(item["Quantity_Used"]) * item["Unit_Price"] for item in self.store.record_parts if item["Maintenance_ID"] == mid)
             self.result = {"parts_cost": total}
-        elif compact.startswith("SELECT Labor_Cost FROM MAINTENANCE_RECORD"):
+        elif compact.startswith("SELECT Labor_Cost, Service_Charge FROM MAINTENANCE_RECORD"):
             row = next(r for r in self.store.records if r["Maintenance_ID"] == params[0])
-            self.result = {"Labor_Cost": row["Labor_Cost"]}
+            self.result = {"Labor_Cost": row["Labor_Cost"], "Service_Charge": row["Service_Charge"]}
         elif compact.startswith("UPDATE MAINTENANCE_RECORD SET Parts_Cost = %s"):
             parts_cost, total_cost, mid = params
             row = next(r for r in self.store.records if r["Maintenance_ID"] == mid)
@@ -253,6 +272,7 @@ class MaintenanceTests(unittest.TestCase):
             "mileage": 45000,
             "service_details": "Engine oil and filter replacement",
             "labor_cost": "60.00",
+            "service_charge": "15.00",
             "status": "In Progress",
             "service_date": "2026-12-09",
             "next_service_date": "2027-06-09",
@@ -264,7 +284,8 @@ class MaintenanceTests(unittest.TestCase):
         data = created.get_json()
         mid = data["Maintenance_ID"]
         self.assertEqual(data["License_Plate"], "WXY1234")
-        self.assertEqual(str(data["Total_Cost"]), "60.00")
+        self.assertEqual(str(data["Service_Charge"]), "15.00")
+        self.assertEqual(str(data["Total_Cost"]), "75.00")
         self.assertEqual(self.store.appointments[10]["appointment_status"], "Pending")
 
         added_part = self.client.post(f"/api/maintenance/{mid}/parts", json={"part_id": 1, "quantity_used": 2})
@@ -272,7 +293,7 @@ class MaintenanceTests(unittest.TestCase):
         updated_data = added_part.get_json()
         self.assertEqual(self.store.spare_parts[1]["quantity"], 3)
         self.assertEqual(str(updated_data["Parts_Cost"]), "90.00")
-        self.assertEqual(str(updated_data["Total_Cost"]), "150.00")
+        self.assertEqual(str(updated_data["Total_Cost"]), "165.00")
 
         too_much = self.client.post(f"/api/maintenance/{mid}/parts", json={"part_id": 1, "quantity_used": 10})
         self.assertEqual(too_much.status_code, 409)
@@ -282,13 +303,18 @@ class MaintenanceTests(unittest.TestCase):
         removed = self.client.delete(f"/api/maintenance/{mid}/parts/{mp_id}")
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(self.store.spare_parts[1]["quantity"], 5)
-        self.assertEqual(str(removed.get_json()["Total_Cost"]), "60.00")
+        self.assertEqual(str(removed.get_json()["Total_Cost"]), "75.00")
 
         self.client.post(f"/api/maintenance/{mid}/parts", json={"part_id": 2, "quantity_used": 1})
         self.assertEqual(self.store.spare_parts[2]["quantity"], 1)
 
-        completed = self.client.put(f"/api/maintenance/{mid}", json={**self.valid_payload(), "status": "Completed"})
+        completed = self.client.put(f"/api/maintenance/{mid}", json={
+            **self.valid_payload(), "labor_cost": "70.00", "service_charge": "17.00",
+            "status": "Completed",
+        })
         self.assertEqual(completed.status_code, 200)
+        self.assertEqual(str(completed.get_json()["Total_Cost"]), "105.50")
+        self.assertEqual(str(completed.get_json()["Service_Charge"]), "17.00")
         self.assertEqual(self.store.appointments[10]["appointment_status"], "Pending")
         self.assertEqual(len(self.client.get("/api/maintenance?q=WXY1234").get_json()), 1)
         self.assertEqual(self.client.get("/api/maintenance?q=missing").get_json(), [])
@@ -296,12 +322,32 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/maintenance/{mid}").status_code, 204)
         self.assertEqual(self.store.spare_parts[2]["quantity"], 2)
 
+    def test_appointment_vehicle_relationship_checked_on_create_and_update(self):
+        invalid = self.client.post("/api/maintenance", json={
+            **self.valid_payload(), "vehicle_id": 2,
+        })
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("does not belong", invalid.get_json()["error"])
+        self.assertEqual(self.store.records, [])
+
+        created = self.client.post("/api/maintenance", json=self.valid_payload())
+        self.assertEqual(created.status_code, 201)
+        mid = created.get_json()["Maintenance_ID"]
+        invalid_update = self.client.put(
+            f"/api/maintenance/{mid}",
+            json={**self.valid_payload(), "vehicle_id": 2},
+        )
+        self.assertEqual(invalid_update.status_code, 400)
+        self.assertEqual(self.store.records[0]["Vehicle_ID"], 1)
+
     def test_validation_and_role_permissions(self):
         self.assertEqual(self.client.post("/api/maintenance", json=[]).status_code, 400)
         with self.assertRaises(ValueError):
             maintenance_values({**self.valid_payload(), "next_service_date": "2026-12-01"})
         with self.assertRaises(ValueError):
             maintenance_values({**self.valid_payload(), "labor_cost": "-5"})
+        with self.assertRaises(ValueError):
+            maintenance_values({**self.valid_payload(), "service_charge": "1.009"})
 
         self.client.post("/api/maintenance", json=self.valid_payload())
         self.client.post("/api/maintenance", json={

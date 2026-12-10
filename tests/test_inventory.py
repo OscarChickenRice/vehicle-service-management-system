@@ -130,6 +130,13 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(deleted.status_code, 204)
         self.assertEqual(self.client.get(f"/api/spare-parts/{part_id}").status_code, 404)
 
+    def test_stock_status_zero_threshold_and_boundaries(self):
+        self.assertEqual(check_stock(0, 0), "OUT OF STOCK")
+        self.assertEqual(check_stock(0, 5), "OUT OF STOCK")
+        self.assertEqual(check_stock(2, 5), "LOW STOCK")
+        self.assertEqual(check_stock(5, 5), "IN STOCK")
+        self.assertEqual(check_stock(6, 5), "IN STOCK")
+
     def test_spare_part_input_validation(self):
         with self.assertRaises(ValueError):
             spare_part_values({"part_name": "Oil", "quantity": "-1", "minimum_stock": 0, "unit_price": "1.00"})

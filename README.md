@@ -8,7 +8,7 @@ A team project for an independent vehicle workshop. The current combined version
 - Customer and vehicle CRUD through the Flask API
 - Service appointment booking and management through the Flask API
 - Spare parts inventory CRUD connected to MySQL
-- Low-stock alert based on `quantity < minimum_stock`
+- Low-stock and out-of-stock alerts using the configured minimum stock level
 - Payment CRUD and search, linked to customers and their appointments
 - Role-based API protection for customer and workshop accounts
 
@@ -93,6 +93,23 @@ The app uses `http://127.0.0.1:5000/api` by default. If the backend runs elsewhe
 
 If you already created the `spare_parts` table manually, compare its columns with the definition in `backend/schema.sql` before running the SQL file. The expected columns are `part_id`, `part_name`, `quantity`, `minimum_stock` and `unit_price`.
 
+## Existing database migration
+
+The schema creates Service_Charge for new databases. For an existing database, apply the service-charge migration manually from the project root. It adds the field with a 0.00 default and preserves existing maintenance rows:
+
+~~~powershell
+mysql -u root -p vehicle_workshop < backend/migrations/20261210_maintenance_cost_history.sql
+~~~
+
+Verify in MySQL:
+
+~~~sql
+SHOW COLUMNS FROM MAINTENANCE_RECORD LIKE 'Service_Charge';
+SELECT COUNT(*) FROM MAINTENANCE_RECORD WHERE Service_Charge IS NULL;
+~~~
+
+The first query should show a DECIMAL(10,2) column and the second should return zero. This migration is safe to rerun. Do not rerun 20261210_appointment_status.sql if it has already been applied.
+
 ## Current implementation status
 
 This is an integration build, not a claim that every planned assignment module is finished.
@@ -103,10 +120,10 @@ This is an integration build, not a claim that every planned assignment module i
 | Vehicle Management | API and app UI included |
 | Service Appointment Management | API and app UI included |
 | Spare Parts Inventory Management | API and app UI included; MySQL-backed |
-| Low Stock Alert | Included |
+| Low Stock Alert | Included; zero quantity is shown as out of stock |
 | Maintenance Management | Implemented across MySQL, API and UI|
 | Payment Management | API and dark-theme app UI included; test with your MySQL database before presenting |
-| Automatic Service Cost Calculation | Not yet implemented |
-| Vehicle Service History | Not yet implemented |
+| Automatic Service Cost Calculation | Parts and total are calculated automatically; labour and service charge are staff-configurable inputs |
+| Vehicle Service History | Customer portal shows completed maintenance and appointment history with service dates, parts and costs |
 
 Please test the app with your own MySQL database before presenting or deploying it. The backend and UI can be extended with the remaining assignment modules.

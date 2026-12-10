@@ -24,6 +24,12 @@ class MemoryAppointmentStore:
             20: self.make_appointment(20, 2, "Pending"),
         }
         self.next_id = 21
+        self.vehicles = {
+            1: {"customer_id": 1, "plate": "WXY1234", "model": "Toyota Vios"},
+            2: {"customer_id": 2, "plate": "ABC9988", "model": "Toyota Vios"},
+        }
+        self.maintenance_records = []
+        self.maintenance_parts = []
 
     @staticmethod
     def make_appointment(appointment_id, customer_id, status):
@@ -95,32 +101,62 @@ class MemoryCursor:
                 rows = [row for row in rows if row["customer_id"] == customer_id
                         and row["appointment_status"] in {"Pending", "Confirmed", "In Progress"}]
             self.rows = [{**row, "Appointment_Status": row["appointment_status"]} for row in rows]
-        elif compact.startswith("SELECT a.appointment_id, a.service_type"):
+        elif compact.startswith("SELECT m.Maintenance_ID, m.Vehicle_ID"):
             customer_id = params[0]
-            self.rows = [
-                {
-                    "appointment_id": row["appointment_id"],
-                    "service_type": row["service_type"],
-                    "Appointment_Date": row["date"],
-                    "time_slot": row["time_slot"],
-                    "bay": row["bay"],
-                    "plate": row["plate"],
-                    "vehicle_model": row["vehicle_model"],
-                    "notes": row["notes"],
-                    "appointment_status": row["appointment_status"],
-                    "Maintenance_ID": None,
-                    "Mechanic_Name": None,
-                    "Mileage": None,
-                    "Service_Details": None,
-                    "Labor_Cost": None,
-                    "Parts_Cost": None,
-                    "Total_Cost": None,
-                    "Service_Date": None,
-                    "Next_Service_Date": None,
+            self.rows = []
+            for record in self.store.maintenance_records:
+                vehicle = self.store.vehicles.get(record["Vehicle_ID"])
+                if not vehicle or vehicle["customer_id"] != customer_id or record["Status"] != "Completed":
+                    continue
+                appt = self.store.appointments.get(record["Appointment_ID"])
+                if appt and (appt["customer_id"] != customer_id or appt["plate"] != vehicle["plate"]):
+                    appt = None
+                self.rows.append({
+                    **record,
+                    "appointment_id": appt["appointment_id"] if appt else None,
+                    "service_type": appt["service_type"] if appt else None,
+                    "Appointment_Date": appt["date"] if appt else None,
+                    "time_slot": appt["time_slot"] if appt else None,
+                    "bay": appt["bay"] if appt else None,
+                    "plate": vehicle["plate"],
+                    "vehicle_model": vehicle["model"],
+                    "appointment_status": appt["appointment_status"] if appt else None,
+                })
+        elif compact.startswith("SELECT NULL AS Maintenance_ID, a.appointment_id"):
+            customer_id = params[0]
+            self.rows = []
+            for appt in self.store.appointments.values():
+                vehicle = next((v for v in self.store.vehicles.values()
+                               if v["customer_id"] == customer_id and v["plate"] == appt["plate"]), None)
+                if appt["customer_id"] != customer_id or appt["appointment_status"] != "Completed" or not vehicle:
+                    continue
+                has_completed_record = any(
+                    r["Appointment_ID"] == appt["appointment_id"]
+                    and r["Vehicle_ID"] == next(key for key, value in self.store.vehicles.items() if value is vehicle)
+                    and r["Status"] == "Completed"
+                    for r in self.store.maintenance_records
+                )
+                if has_completed_record:
+                    continue
+                self.rows.append({
+                    "Maintenance_ID": None, "appointment_id": appt["appointment_id"],
+                    "Vehicle_ID": next(key for key, value in self.store.vehicles.items() if value is vehicle),
+                    "plate": vehicle["plate"], "vehicle_model": vehicle["model"],
+                    "service_type": appt["service_type"], "Appointment_Date": appt["date"],
+                    "time_slot": appt["time_slot"], "bay": appt["bay"],
+                    "appointment_status": appt["appointment_status"],
+                    "Mechanic_Name": None, "Mileage": None, "Service_Details": None,
+                    "Labor_Cost": None, "Service_Charge": None, "Parts_Cost": None,
+                    "Total_Cost": None, "Service_Date": None, "Next_Service_Date": None,
                     "Maintenance_Status": None,
-                }
-                for row in self.store.appointments.values()
-                if row["customer_id"] == customer_id and row["appointment_status"] == "Completed"
+                })
+        elif compact.startswith("SELECT mp.Maintenance_ID, sp.part_name AS Part_Name"):
+            ids = set(params)
+            part_names = {1: "Engine Oil", 2: "Oil Filter"}
+            self.rows = [
+                {**part, "Part_Name": part_names[part["Part_ID"]]}
+                for part in self.store.maintenance_parts
+                if part["Maintenance_ID"] in ids
             ]
         elif compact.startswith("UPDATE WORKSHOP_APPOINTMENT SET Appointment_Status = 'Cancelled'"):
             appointment_id, customer_id = params
@@ -273,6 +309,64 @@ class AppointmentTests(unittest.TestCase):
         self.assertEqual(history_row["service_type"], "Oil Change")
         self.assertIn(11, self.store.appointments)
 
+    def test_history_includes_parts_dates_unlinked_jobs_and_only_owned_vehicles(self):
+        self.store.maintenance_records = [
+            {
+                "Maintenance_ID": 100, "Appointment_ID": 13, "Vehicle_ID": 1,
+                "Mechanic_Name": "Jason Lee", "Mileage": 45000,
+                "Service_Details": "Oil and filter replacement",
+                "Labor_Cost": "60.00", "Service_Charge": "10.00",
+                "Parts_Cost": "108.50", "Total_Cost": "178.50",
+                "Status": "Completed", "Service_Date": date(2026, 12, 16),
+                "Next_Service_Date": None,
+            },
+            {
+                "Maintenance_ID": 101, "Appointment_ID": None, "Vehicle_ID": 1,
+                "Mechanic_Name": "Sam Lee", "Mileage": 46000,
+                "Service_Details": "Walk-in brake inspection",
+                "Labor_Cost": "30.00", "Service_Charge": "0.00",
+                "Parts_Cost": "0.00", "Total_Cost": "30.00",
+                "Status": "Completed", "Service_Date": date(2026, 12, 18),
+                "Next_Service_Date": None,
+            },
+            {
+                "Maintenance_ID": 102, "Appointment_ID": None, "Vehicle_ID": 2,
+                "Mechanic_Name": "Other", "Mileage": 100,
+                "Service_Details": "Other customer's service",
+                "Labor_Cost": "1.00", "Service_Charge": "0.00",
+                "Parts_Cost": "0.00", "Total_Cost": "1.00",
+                "Status": "Completed", "Service_Date": date(2026, 12, 19),
+                "Next_Service_Date": None,
+            },
+        ]
+        self.store.maintenance_parts = [
+            {"Maintenance_ID": 100, "Part_ID": 1, "Quantity_Used": 2, "Unit_Price": "45.00"},
+            {"Maintenance_ID": 100, "Part_ID": 2, "Quantity_Used": 1, "Unit_Price": "18.50"},
+        ]
+        self.role = "customer"
+        self.customer_id = 1
+        response = self.client.get("/api/my-service-history")
+        self.assertEqual(response.status_code, 200)
+        rows = response.get_json()
+        by_id = {row["Maintenance_ID"]: row for row in rows if row["Maintenance_ID"] is not None}
+        self.assertEqual(set(by_id), {100, 101})
+        linked = by_id[100]
+        self.assertEqual(linked["plate"], "WXY1234")
+        self.assertEqual(linked["Appointment_Date"], "2026-12-14")
+        self.assertEqual(linked["Service_Date"], "2026-12-16")
+        self.assertEqual(linked["appointment_status"], "Completed")
+        self.assertEqual(linked["Service_Details"], "Oil and filter replacement")
+        self.assertEqual([part["Quantity_Used"] for part in linked["parts"]], [2, 1])
+        self.assertEqual([part["Line_Total"] for part in linked["parts"]], ["90.00", "18.50"])
+        self.assertEqual(linked["Service_Charge"], "10.00")
+        self.assertEqual(linked["Total_Cost"], "178.50")
+        self.assertIsNone(by_id[101]["Appointment_Date"])
+        self.assertFalse(any(row["plate"] == "ABC9988" for row in rows))
+
+    def test_service_history_rejects_non_customer_role(self):
+        self.role = "admin"
+        self.assertEqual(self.client.get("/api/my-service-history").status_code, 403)
+
     def test_completed_appointment_renders_in_customer_service_history(self):
         rendered = []
         page = type("FakePage", (), {"update": lambda self: None})()
@@ -281,10 +375,15 @@ class AppointmentTests(unittest.TestCase):
             "plate": "WXY1234",
             "service_type": "Oil Change",
             "Appointment_Date": "2026-12-14",
+            "Service_Date": "2026-12-16",
+            "appointment_status": "Completed",
+            "parts": [{"Part_Name": "Oil Filter", "Quantity_Used": 2, "Unit_Price": "12.50", "Line_Total": "25.00"}],
+            "Parts_Cost": "25.00", "Labor_Cost": "60.00", "Service_Charge": "5.00", "Total_Cost": "90.00",
+            "Service_Details": "Oil and filter service",
             "time_slot": "09:00–10:30",
             "bay": "Bay 1",
             "vehicle_model": "Toyota Vios",
-            "Maintenance_ID": None,
+            "Maintenance_ID": 100,
         }
         customer_service_history_controls(
             page,
@@ -297,6 +396,9 @@ class AppointmentTests(unittest.TestCase):
         rendered_text = str(rendered[0])
         self.assertIn("My Service History", rendered_text)
         self.assertIn("Completed", rendered_text)
+        self.assertIn("2026-12-16", rendered_text)
+        self.assertIn("Oil and filter service", rendered_text)
+        self.assertIn("25.00", rendered_text)
 
     def test_schema_and_safe_migration_define_and_backfill_appointment_status(self):
         schema = (ROOT / "backend" / "schema.sql").read_text(encoding="utf-8")
@@ -305,6 +407,12 @@ class AppointmentTests(unittest.TestCase):
         self.assertIn("WHEN ''Scheduled'' THEN ''Pending''", migration)
         self.assertIn("WHEN ''Checked-In'' THEN ''Confirmed''", migration)
         self.assertIn("Appointment_Status = 'Cancelled'", migration)
+        self.assertEqual(schema.count("CREATE TABLE IF NOT EXISTS MAINTENANCE_RECORD"), 1)
+        self.assertEqual(schema.count("CREATE TABLE IF NOT EXISTS MAINTENANCE_PART"), 1)
+        self.assertIn("Service_Charge DECIMAL(10,2) NOT NULL DEFAULT 0.00", schema)
+        service_migration = (ROOT / "backend" / "migrations" / "20261210_maintenance_cost_history.sql").read_text(encoding="utf-8")
+        self.assertIn("information_schema.columns", service_migration)
+        self.assertIn("DEFAULT 0.00", service_migration)
 
 
 if __name__ == "__main__":

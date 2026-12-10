@@ -70,7 +70,8 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
             ft.Text(record["Service_Details"], color="#E3E6E8"),
             *parts_summary_rows(record.get("parts") or []),
             ft.Text(
-                f"Labor: RM {labor:,.2f} · Parts: RM {parts_cost:,.2f} · Total: RM {total:,.2f}",
+                f"Labor: RM {labor:,.2f} · Service charge: RM {float(record.get('Service_Charge') or 0):,.2f} · "
+                f"Parts: RM {parts_cost:,.2f} · Total: RM {total:,.2f}",
                 color="#9DB9A8",
                 weight=ft.FontWeight.BOLD,
             ),
@@ -206,6 +207,10 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
             label="Labor Cost (RM)",
             value=f"{float(record['Labor_Cost']):.2f}" if record else "0.00",
         )
+        service_charge = ft.TextField(
+            label="Service Charge (RM, configurable)",
+            value=f"{float(record.get('Service_Charge') or 0):.2f}" if record else "0.00",
+        )
         status = ft.Dropdown(
             label="Status",
             value=record["Status"] if record else "Pending",
@@ -233,6 +238,7 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
                 "mileage": (mileage.value or "").strip(),
                 "service_details": (details.value or "").strip(),
                 "labor_cost": (labor_cost.value or "").strip() or "0",
+                "service_charge": (service_charge.value or "").strip() or "0",
                 "status": status.value,
                 "service_date": (service_date.value or "").strip(),
                 "next_service_date": (next_service_date.value or "").strip() or None,
@@ -264,7 +270,7 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
             heading(title),
             surface(ft.Column([
                 appointment, vehicle, mechanic, mileage, details,
-                labor_cost, status, service_date, next_service_date,
+                labor_cost, service_charge, status, service_date, next_service_date,
                 notice, *actions,
             ], spacing=12)),
         ])
@@ -354,6 +360,7 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
                 ),
                 ft.Text(
                     f"Labor: RM {float(current['Labor_Cost']):,.2f} · "
+                    f"Service charge: RM {float(current.get('Service_Charge') or 0):,.2f} · "
                     f"Parts: RM {float(current['Parts_Cost']):,.2f} · "
                     f"Total: RM {float(current['Total_Cost']):,.2f}",
                     color="#9DB9A8",
@@ -403,7 +410,7 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
 def customer_service_history_controls(page, api, heading, surface, render, on_back):
     controls = [heading("My Service History")]
     try:
-        appointments = api("my-service-history")
+        records = api("my-service-history")
     except RuntimeError as error:
         render([
             *controls, surface(ft.Text(str(error))),
@@ -411,41 +418,70 @@ def customer_service_history_controls(page, api, heading, surface, render, on_ba
         ])
         return
 
-    if not appointments:
+    if not records:
         controls.append(surface(ft.Text("Completed services will appear here.", color="#A9B0B4")))
-    for appointment in appointments:
+
+    for record in records:
+        status = record.get("appointment_status") or "Walk-in / Unlinked"
         details = [
             ft.Row([
                 ft.Text(
-                    f"Appointment #{appointment['appointment_id']} · {appointment['plate']}",
+                    f"{record.get('plate') or 'Vehicle'} · {record.get('vehicle_model') or ''}",
                     size=18, weight=ft.FontWeight.BOLD, expand=True,
                 ),
-                ft.Text("Completed", color=_status_color("Completed")),
+                ft.Text(status, color=_status_color(status)),
             ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-            ft.Text(
-                f"{appointment['service_type']} · {appointment['Appointment_Date']} · "
-                f"{appointment['time_slot']}",
-                color="#DDE4E8",
-            ),
-            ft.Text(f"{appointment['vehicle_model']} · {appointment['bay']}", color="#A9B0B4"),
         ]
-        if appointment.get("Maintenance_ID"):
+        if record.get("appointment_id") is not None:
+            details.append(ft.Text(
+                f"Appointment #{record['appointment_id']} · "
+                f"{record.get('service_type') or 'Service'} · "
+                f"Booked {record.get('Appointment_Date') or 'date not recorded'} · "
+                f"{record.get('time_slot') or ''} · {record.get('bay') or ''}",
+                color="#DDE4E8",
+            ))
+        else:
+            details.append(ft.Text("Walk-in / unlinked maintenance", color="#DDE4E8"))
+        details.append(ft.Text(
+            f"Service date: {record.get('Service_Date') or 'not recorded'}",
+            color="#A9B0B4",
+        ))
+
+        if record.get("Maintenance_ID") is not None:
             details.extend([
                 ft.Text(
-                    f"Job #{appointment['Maintenance_ID']} · {appointment.get('Mechanic_Name') or 'Mechanic not recorded'}",
+                    f"Job #{record['Maintenance_ID']} · "
+                    f"{record.get('Mechanic_Name') or 'Mechanic not recorded'} · "
+                    f"Mileage: {int(record.get('Mileage') or 0):,} km",
                     color="#899296", size=12,
                 ),
-                ft.Text(appointment.get("Service_Details") or "No service details recorded.", color="#E3E6E8"),
                 ft.Text(
-                    f"Mileage: {int(appointment.get('Mileage') or 0):,} km · "
-                    f"Total: RM {float(appointment.get('Total_Cost') or 0):,.2f}",
-                    color="#9DB9A8",
+                    record.get("Service_Details") or "No service details recorded.",
+                    color="#E3E6E8",
                 ),
             ])
+            parts = record.get("parts") or []
+            if parts:
+                details.extend(ft.Text(
+                    f"• {part['Part_Name']} × {int(part['Quantity_Used'])} @ "
+                    f"RM {float(part['Unit_Price']):,.2f} = RM {float(part['Line_Total']):,.2f}",
+                    color="#A9B0B4", size=12,
+                ) for part in parts)
+            else:
+                details.append(ft.Text("No spare parts recorded.", color="#899296", size=12))
+            details.append(ft.Text(
+                f"Parts: RM {float(record.get('Parts_Cost') or 0):,.2f} · "
+                f"Labour: RM {float(record.get('Labor_Cost') or 0):,.2f} · "
+                f"Service charge: RM {float(record.get('Service_Charge') or 0):,.2f} · "
+                f"Total: RM {float(record.get('Total_Cost') or 0):,.2f}",
+                color="#9DB9A8", weight=ft.FontWeight.BOLD,
+            ))
         else:
-            details.append(ft.Text("Maintenance details have not been recorded yet.", color="#899296", size=12))
+            details.append(ft.Text(
+                "Maintenance details have not been recorded yet.",
+                color="#899296", size=12,
+            ))
         controls.append(surface(ft.Column(details, spacing=7)))
 
     controls.append(ft.TextButton("Back to Customer Portal", on_click=lambda _: on_back()))
     render(controls)
-    return []

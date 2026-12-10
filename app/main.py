@@ -40,6 +40,8 @@ STATUSES = ["Pending", "Confirmed", "In Progress", "Completed", "Cancelled"]
 
 
 def check_stock(quantity, minimum):
+    if quantity == 0:
+        return "OUT OF STOCK"
     return "LOW STOCK" if quantity < minimum else "IN STOCK"
 
 
@@ -449,7 +451,7 @@ async def main(page: ft.Page):
         rows = []
         for part in items:
             status = check_stock(part["quantity"], part["minimum"])
-            color = "#CD8878" if status == "LOW STOCK" else "#9DB9A8"
+            color = "#9DB9A8" if status == "IN STOCK" else "#CD8878"
             rows.append(ft.Row([
                 cell(part["name"], expand=True),
                 cell(str(part["quantity"]), width=38),
@@ -480,9 +482,12 @@ async def main(page: ft.Page):
 
     def inventory_controls():
         alerts = [
-            ft.Text(f"{part['name']} is running low! Only {part['quantity']} units remaining.",
-                    color="#D79383", size=16)
-            for part in parts if part["quantity"] < part["minimum"]
+            ft.Text(
+                f"{part['name']} is {'out of stock' if part['quantity'] == 0 else 'running low'}! "
+                f"Only {part['quantity']} units remaining.",
+                color="#D79383", size=16,
+            )
+            for part in parts if check_stock(part["quantity"], part["minimum"]) != "IN STOCK"
         ]
         alert_content = ft.Column([
             ft.Row([

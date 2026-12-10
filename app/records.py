@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from urllib.parse import quote_plus
 import flet as ft
 from dotenv import load_dotenv
 from urllib.error import HTTPError, URLError
@@ -58,7 +59,7 @@ def call_api(path, method="GET", payload=None, *, token=None):
 
 
 
-def record_controls(page, resource, heading, surface, glass_button, render, api, record=None, editing=False, profile_id=None):
+def record_controls(page, resource, heading, surface, glass_button, render, api, record=None, editing=False, profile_id=None, query=""):
     label, key, labels = FORMS[resource]
     notice = ft.Text(color="#D79383")
 
@@ -66,8 +67,11 @@ def record_controls(page, resource, heading, surface, glass_button, render, api,
         notice.value = str(error)
         page.update()
 
-    def show_list(message=""):
-        render(record_controls(page, resource, heading, surface, glass_button, render, api, profile_id=profile_id))
+    def show_list(message="", search_query=""):
+        render(record_controls(
+            page, resource, heading, surface, glass_button, render, api,
+            profile_id=profile_id, query=search_query,
+        ))
         if message:
             page.show_dialog(ft.SnackBar(content=ft.Text(message)))
 
@@ -78,11 +82,28 @@ def record_controls(page, resource, heading, surface, glass_button, render, api,
         controls = [
             heading(f"{label} Management"),
             *([] if profile_id else [glass_button(f"Add {label}", ft.Icons.ADD, lambda _: show_form())]),
-            ft.TextButton("Refresh", on_click=lambda _: show_list()),
+            ft.TextButton("Refresh", on_click=lambda _: show_list(search_query=query)),
             notice,
         ]
+        if profile_id is None:
+            search = ft.TextField(
+                label=f"Search {label.lower()}",
+                hint_text="Name, phone, plate, VIN, or model",
+                value=query,
+                prefix_icon=ft.Icons.SEARCH,
+                expand=True,
+            )
+            search.on_submit = lambda _: show_list(search_query=search.value or "")
+            controls.insert(1, ft.Row([
+                search,
+                ft.IconButton(
+                    icon=ft.Icons.SEARCH, tooltip="Search",
+                    on_click=lambda _: show_list(search_query=search.value or ""),
+                ),
+            ]))
         try:
-            rows = [api(f"customers/{profile_id}")] if profile_id else api(resource)
+            path = f"{resource}?q={quote_plus(query)}" if query and profile_id is None else resource
+            rows = [api(f"customers/{profile_id}")] if profile_id else api(path)
             owners = {}
             if resource == "vehicles" and rows:
                 owners = {item["Customer_ID"]: item["Cus_Name"] for item in api("customers")}

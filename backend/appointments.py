@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from flask import g, jsonify, request
 from mysql.connector import IntegrityError
@@ -35,23 +36,78 @@ def register_appointments(app, connect):
 
         with connect() as db, db.cursor(dictionary=True, buffered=True) as cursor:
             cursor.execute("""
-                SELECT a.appointment_id, a.service_type, a.date AS Appointment_Date,
-                       a.time_slot, a.bay, a.plate, a.vehicle_model, a.notes,
-                       a.Appointment_Status AS appointment_status,
-                       m.Maintenance_ID, m.Mechanic_Name, m.Mileage,
-                       m.Service_Details, m.Labor_Cost, m.Parts_Cost,
-                       m.Total_Cost, m.Service_Date, m.Next_Service_Date,
-                       m.Status AS Maintenance_Status
-                FROM WORKSHOP_APPOINTMENT a
-                LEFT JOIN MAINTENANCE_RECORD m ON m.Appointment_ID = a.appointment_id
-                WHERE a.customer_id = %s AND a.Appointment_Status = 'Completed'
-                ORDER BY COALESCE(m.Service_Date, a.date) DESC, a.appointment_id DESC
+                SELECT m.Maintenance_ID, m.Vehicle_ID,
+                       v.License_Plate AS plate, CONCAT(v.Make, ' ', v.Model) AS vehicle_model,
+                       a.appointment_id, a.service_type, a.date AS Appointment_Date,
+                       a.time_slot, a.bay, a.Appointment_Status AS appointment_status,
+                       m.Mechanic_Name, m.Mileage, m.Service_Details,
+                       m.Labor_Cost, m.Service_Charge, m.Parts_Cost, m.Total_Cost,
+                       m.Service_Date, m.Next_Service_Date, m.Status AS Maintenance_Status
+                FROM MAINTENANCE_RECORD m
+                JOIN VEHICLE v ON v.Vehicle_ID = m.Vehicle_ID
+                LEFT JOIN WORKSHOP_APPOINTMENT a
+                  ON a.appointment_id = m.Appointment_ID
+                 AND a.customer_id = v.Customer_ID
+                 AND a.plate = v.License_Plate
+                WHERE v.Customer_ID = %s AND m.Status = 'Completed'
+                ORDER BY m.Service_Date DESC, m.Maintenance_ID DESC
             """, (customer_id,))
             rows = cursor.fetchall()
+
+            cursor.execute("""
+                SELECT NULL AS Maintenance_ID, a.appointment_id, v.Vehicle_ID,
+                       v.License_Plate AS plate, CONCAT(v.Make, ' ', v.Model) AS vehicle_model,
+                       a.service_type, a.date AS Appointment_Date, a.time_slot, a.bay,
+                       a.Appointment_Status AS appointment_status,
+                       NULL AS Mechanic_Name, NULL AS Mileage, NULL AS Service_Details,
+                       NULL AS Labor_Cost, NULL AS Service_Charge, NULL AS Parts_Cost,
+                       NULL AS Total_Cost, NULL AS Service_Date, NULL AS Next_Service_Date,
+                       NULL AS Maintenance_Status
+                FROM WORKSHOP_APPOINTMENT a
+                JOIN VEHICLE v
+                  ON v.Customer_ID = a.customer_id AND v.License_Plate = a.plate
+                WHERE a.customer_id = %s AND a.Appointment_Status = 'Completed'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM MAINTENANCE_RECORD m
+                      WHERE m.Appointment_ID = a.appointment_id
+                        AND m.Vehicle_ID = v.Vehicle_ID
+                        AND m.Status = 'Completed'
+                  )
+                ORDER BY a.date DESC, a.appointment_id DESC
+            """, (customer_id,))
+            rows.extend(cursor.fetchall())
+
+            maintenance_ids = [row["Maintenance_ID"] for row in rows if row.get("Maintenance_ID") is not None]
+            parts_by_maintenance = {maintenance_id: [] for maintenance_id in maintenance_ids}
+            if maintenance_ids:
+                placeholders = ", ".join(["%s"] * len(maintenance_ids))
+                cursor.execute(f"""
+                    SELECT mp.Maintenance_ID, sp.part_name AS Part_Name,
+                           mp.Quantity_Used, mp.Unit_Price
+                    FROM MAINTENANCE_PART mp
+                    JOIN spare_parts sp ON sp.part_id = mp.Part_ID
+                    WHERE mp.Maintenance_ID IN ({placeholders})
+                    ORDER BY mp.Maintenance_Part_ID
+                """, tuple(maintenance_ids))
+                for part in cursor.fetchall():
+                    unit_price = Decimal(str(part["Unit_Price"])).quantize(Decimal("0.01"))
+                    quantity = int(part["Quantity_Used"])
+                    parts_by_maintenance[part["Maintenance_ID"]].append({
+                        "Part_Name": part["Part_Name"],
+                        "Quantity_Used": quantity,
+                        "Unit_Price": f"{unit_price:.2f}",
+                        "Line_Total": f"{(unit_price * quantity).quantize(Decimal('0.01')):.2f}",
+                    })
+
             for row in rows:
+                row["parts"] = parts_by_maintenance.get(row.get("Maintenance_ID"), [])
                 for key in ("Appointment_Date", "Service_Date", "Next_Service_Date"):
                     if row.get(key) is not None and hasattr(row[key], "isoformat"):
                         row[key] = row[key].isoformat()
+            rows.sort(
+                key=lambda row: row.get("Service_Date") or row.get("Appointment_Date") or "",
+                reverse=True,
+            )
             return jsonify(rows)
 
     @app.post("/api/my-appointments/<int:appointment_id>/cancel")
