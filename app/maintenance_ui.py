@@ -3,6 +3,8 @@ from urllib.parse import quote_plus
 
 import flet as ft
 
+from date_picker import date_picker_field, format_date_for_api
+
 from detail_card import detail_sections
 
 
@@ -220,19 +222,31 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
             value=record["Status"] if record else "Pending",
             options=[ft.DropdownOption(key=item, text=item) for item in STATUSES],
         )
-        service_date = ft.TextField(
-            label="Service Date (YYYY-MM-DD)",
-            value=record["Service_Date"] if record else date.today().isoformat(),
+        service_date = date_picker_field(
+            page,
+            "Service Date",
+            record["Service_Date"] if record else date.today().isoformat(),
         )
-        next_service_date = ft.TextField(
-            label="Next Service Date (YYYY-MM-DD, optional)",
-            value=record["Next_Service_Date"] if record and record.get("Next_Service_Date") else "",
+        next_service_date = date_picker_field(
+            page,
+            "Next Service Date (optional)",
+            record["Next_Service_Date"] if record and record.get("Next_Service_Date") else "",
+            optional=True,
         )
         notice = ft.Text(color="#D79383")
 
         def save(_):
             if not vehicle.value:
                 notice.value = "Select a vehicle."
+                page.update()
+                return
+            try:
+                normalized_service_date = format_date_for_api(service_date.value)
+                normalized_next_service_date = format_date_for_api(
+                    next_service_date.value, optional=True,
+                )
+            except ValueError as error:
+                notice.value = str(error)
                 page.update()
                 return
             payload = {
@@ -244,8 +258,8 @@ def maintenance_controls(page, api, heading, surface, button, render, *, custome
                 "labor_cost": (labor_cost.value or "").strip() or "0",
                 "service_charge": (service_charge.value or "").strip() or "0",
                 "status": status.value,
-                "service_date": (service_date.value or "").strip(),
-                "next_service_date": (next_service_date.value or "").strip() or None,
+                "service_date": normalized_service_date,
+                "next_service_date": normalized_next_service_date,
             }
             try:
                 api(

@@ -1,10 +1,11 @@
 import flet as ft
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from accounts import account_controls
 from detail_card import detail_sections, vehicle_detail_sections
+from date_picker import date_picker_field, format_date_for_api
 from payment_ui import customer_payment_controls, payment_controls
 from maintenance_ui import customer_service_history_controls, maintenance_controls
 from records import (
@@ -996,7 +997,7 @@ async def main(page: ft.Page):
         suggestion = f"Open bay: {open_bays[0]}." if open_bays else (f"Open time in {bay}: {open_slots[0]}." if open_slots else "Please choose another time slot or date.")
         return f"Conflict: {bay} is already booked for {time_slot}. {suggestion}"
 
-    def form_fields(item=None, include_status=False):
+    def form_fields(item=None, include_status=False, prevent_past=False):
         item = item or Appointment(0, "", "", "", "", SERVICE_TYPES[0], "", TIME_SLOTS[0], BAYS[0])
         fields = {
             "customer": ft.TextField(label="Customer Name", value=item.customer_name),
@@ -1004,7 +1005,10 @@ async def main(page: ft.Page):
             "plate": ft.TextField(label="Vehicle Plate Number", value=item.plate),
             "model": ft.TextField(label="Vehicle Model", value=item.vehicle_model),
             "service": ft.Dropdown(label="Service Type", value=item.service_type, options=option_list(SERVICE_TYPES)),
-            "date": ft.TextField(label="Date (YYYY-MM-DD)", value=item.date),
+            "date": date_picker_field(
+                page, "Service Appointment Date", item.date,
+                prevent_past=prevent_past,
+            ),
             "time": ft.Dropdown(label="Time Slot", value=item.time_slot, options=option_list(TIME_SLOTS)),
             "bay": ft.Dropdown(label="Service Bay", value=item.bay, options=option_list(BAYS)),
             "notes": ft.TextField(label="Notes (optional)", value=item.notes, multiline=True, min_lines=2, max_lines=4),
@@ -1013,15 +1017,18 @@ async def main(page: ft.Page):
             fields["appointment_status"] = ft.Dropdown(label="Appointment Status", value=item.appointment_status, options=option_list(STATUSES))
         return fields
 
-    def validate_form(fields):
+    def validate_form(fields, *, prevent_past=False):
         required = ["customer", "phone", "plate", "model", "service", "date", "time", "bay"]
         if any(not fields[key].value or not str(fields[key].value).strip() for key in required):
             show_message("Please complete all required appointment details.")
             return False
         try:
-            datetime.strptime(fields["date"].value.strip(), "%Y-%m-%d")
+            selected_date = date.fromisoformat(format_date_for_api(fields["date"].value))
         except ValueError:
             show_message("Use YYYY-MM-DD for the appointment date.")
+            return False
+        if prevent_past and selected_date < date.today():
+            show_message("Choose today or a future date for a new appointment.")
             return False
         return True
 
@@ -1098,19 +1105,20 @@ async def main(page: ft.Page):
         ]
 
     def book_appointment_controls():
-        fields = form_fields()
+        fields = form_fields(prevent_past=True)
 
         def save(e):
-            if not validate_form(fields):
+            if not validate_form(fields, prevent_past=True):
                 return
-            conflict = active_conflict(fields["date"].value.strip(), fields["time"].value, fields["bay"].value)
+            appointment_date = format_date_for_api(fields["date"].value)
+            conflict = active_conflict(appointment_date, fields["time"].value, fields["bay"].value)
             if conflict:
-                show_message(conflict_message(fields["date"].value.strip(), fields["time"].value, fields["bay"].value))
+                show_message(conflict_message(appointment_date, fields["time"].value, fields["bay"].value))
                 return
             item = Appointment(
                 0, fields["customer"].value.strip(), fields["phone"].value.strip(),
                 fields["plate"].value.strip().upper(), fields["model"].value.strip(),
-                fields["service"].value, fields["date"].value.strip(), fields["time"].value,
+                fields["service"].value, appointment_date, fields["time"].value,
                 fields["bay"].value, (fields["notes"].value or "").strip(),
             )
             if not save_appointment("appointments", "POST", asdict(item)):
@@ -1186,7 +1194,7 @@ async def main(page: ft.Page):
 
     def list_appointments_controls(title, search_mode=False):
         query = ft.TextField(label="Customer name, phone, or plate")
-        date = ft.TextField(label="Date (YYYY-MM-DD, optional)")
+        date = date_picker_field(page, "Date (optional)", optional=True)
         status = ft.Dropdown(label="Status", value="All", options=option_list(["All", *STATUSES]))
         bay = ft.Dropdown(label="Service Bay", value="All", options=option_list(["All", *BAYS]))
         results = ft.Column(appointment_cards(appointments), spacing=14)
@@ -1299,7 +1307,7 @@ async def main(page: ft.Page):
             ft.DropdownOption(key=key, text=f"{vehicle['License_Plate']} · {vehicle['Make']} {vehicle['Model']}")
             for key, vehicle in vehicles.items()
         ])
-        fields = form_fields()
+        fields = form_fields(prevent_past=True)
         notice = ft.Text(color="#D79383")
 
         def save(_):
@@ -1308,10 +1316,12 @@ async def main(page: ft.Page):
                 notice.value = "Select one of your vehicles."
                 page.update()
                 return
+            if not validate_form(fields, prevent_past=True):
+                return
             if not save_appointment("appointments", "POST", {
                 "vehicle_id": vehicle["Vehicle_ID"],
                 "service_type": fields["service"].value,
-                "date": fields["date"].value,
+                "date": format_date_for_api(fields["date"].value),
                 "time_slot": fields["time"].value,
                 "bay": fields["bay"].value,
                 "notes": fields["notes"].value or "",

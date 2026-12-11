@@ -3,6 +3,8 @@ from urllib.parse import quote_plus
 
 import flet as ft
 
+from date_picker import date_picker_field, format_date_for_api
+
 
 METHODS = ["Cash", "Card", "Online Banking"]
 STATUSES = ["Pending", "Paid", "Refunded"]
@@ -113,9 +115,10 @@ def payment_controls(page, api, heading, surface, button, render):
             label="Payment Status", value=payment["Payment_Status"] if payment else "Pending",
             options=[ft.DropdownOption(key=item, text=item) for item in STATUSES],
         )
-        payment_date = ft.TextField(
-            label="Payment Date (YYYY-MM-DD)",
-            value=payment["Payment_Date"] if payment else date.today().isoformat(),
+        payment_date = date_picker_field(
+            page,
+            "Payment Date",
+            payment["Payment_Date"] if payment else date.today().isoformat(),
         )
         notice = ft.Text(color="#D79383")
 
@@ -124,13 +127,19 @@ def payment_controls(page, api, heading, surface, button, render):
                 notice.value = "Choose a customer and one of that customer's appointments."
                 page.update()
                 return
+            try:
+                normalized_payment_date = format_date_for_api(payment_date.value)
+            except ValueError as error:
+                notice.value = str(error)
+                page.update()
+                return
             data = {
                 "customer_id": int(customer.value),
                 "appointment_id": int(appointment.value),
                 "amount": (amount.value or "").strip(),
                 "payment_method": method.value,
                 "payment_status": status.value,
-                "payment_date": (payment_date.value or "").strip(),
+                "payment_date": normalized_payment_date,
             }
             try:
                 api(f"payments/{payment['Payment_ID']}" if payment else "payments", "PUT" if payment else "POST", data)
